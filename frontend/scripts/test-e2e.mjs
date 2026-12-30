@@ -129,7 +129,7 @@ async function runMobileChecks(page) {
     buffer: Buffer.from("mock image"),
   });
   await page.locator("[data-testid=colophon-ocr-button]").click();
-  await expect(page.locator("[data-testid=colophon-ocr-error]")).toContainText("文字を読み取れませんでした");
+  await expect(page.locator("[data-testid=colophon-ocr-error]")).toContainText("読み取れませんでした");
   await expect(page.locator(".manual-registration-form input[name=title]")).toBeEnabled();
   await page.locator("[data-testid=colophon-photo-input]").setInputFiles({
     name: "colophon.png",

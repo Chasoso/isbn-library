@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { defaultCategoryId, bookFormats, type BookFormat } from "../catalog";
 import { AppLayout } from "../app-shell";
@@ -36,6 +36,7 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
   const [ocrProgress, setOcrProgress] = useState(0);
   const [ocrStatus, setOcrStatus] = useState("");
   const [ocrError, setOcrError] = useState<string | null>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!colophonPhoto) {
@@ -161,7 +162,7 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
         setOcrProgress(Math.max(0, Math.min(100, Math.round(progress * 100))));
       });
       if (result.candidates.length === 0) {
-        setOcrError("文字を読み取れませんでした。撮影し直すか、下の欄に手動で入力してください。");
+        setOcrError("読み取れませんでした。写真を変えるか、手入力してください。");
         return;
       }
 
@@ -170,7 +171,7 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
       setManualPublisher((value) => value.trim() || result.metadata.publisher);
       setManualPublishedDate((value) => value.trim() || result.metadata.publishedDate);
     } catch {
-      setOcrError("OCRを実行できませんでした。撮影し直すか、下の欄に手動で入力してください。");
+      setOcrError("読み取りに失敗しました。写真を変えるか、手入力してください。");
     } finally {
       setOcrBusy(false);
       setOcrStatus("");
@@ -204,29 +205,40 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
         <section className="panel manual-registration-form" aria-labelledby="manual-registration-title">
           <p className="section-label">手動登録</p>
           <h3 id="manual-registration-title">書誌情報が見つかりませんでした</h3>
-          <p className="subtle">
-            ISBN: <strong>{isbn}</strong>
-            <br />
-            外部サービスから書誌情報を取得できませんでした。必要な情報を入力して登録できます。
-          </p>
+          <p className="subtle">ISBN: <strong>{isbn}</strong></p>
           <section className="colophon-ocr" aria-labelledby="colophon-ocr-title">
             <div>
-              <h4 id="colophon-ocr-title">奥付写真から候補を読み取る</h4>
-              <p className="subtle">横書きの奥付を1枚選択します。画像はこのブラウザ内で処理されます。</p>
+              <h4 id="colophon-ocr-title">奥付写真</h4>
+              <p className="subtle">横書き1枚・端末内で処理</p>
             </div>
-            <label className="photo-picker">
-              <span>奥付の写真</span>
+            <div className="photo-picker-row">
               <input
+                ref={photoInputRef}
                 data-testid="colophon-photo-input"
+                className="photo-picker-input"
                 type="file"
                 accept="image/*"
                 capture="environment"
                 disabled={ocrBusy}
-                onChange={(event) => handlePhotoChange(event.target.files?.[0])}
+                tabIndex={-1}
+                aria-hidden="true"
+                onChange={(event) => {
+                  handlePhotoChange(event.currentTarget.files?.[0]);
+                  event.currentTarget.value = "";
+                }}
               />
-            </label>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => photoInputRef.current?.click()}
+                disabled={ocrBusy}
+              >
+                {colophonPhoto ? "写真を変更" : "写真を撮る・選ぶ"}
+              </button>
+              {colophonPhoto ? <span className="photo-file-name">{colophonPhoto.name}</span> : null}
+            </div>
             {photoPreviewUrl ? (
-              <img className="colophon-photo-preview" src={photoPreviewUrl} alt="選択した奥付の写真" />
+              <img className="colophon-photo-preview" src={photoPreviewUrl} alt="奥付写真プレビュー" />
             ) : null}
             <button
               type="button"
@@ -235,7 +247,7 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
               onClick={() => void handleRecognize()}
               disabled={!colophonPhoto || ocrBusy}
             >
-              {ocrBusy ? "読み取り中..." : "写真から文字を読み取る"}
+              {ocrBusy ? "読み取り中..." : "文字を読み取る"}
             </button>
             {ocrBusy ? (
               <div className="ocr-progress" role="status" aria-live="polite">
@@ -246,7 +258,7 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
             {ocrError ? <p className="field-error" role="alert" data-testid="colophon-ocr-error">{ocrError}</p> : null}
             {ocrCandidates.length > 0 ? (
               <fieldset className="ocr-candidates">
-                <legend>タイトルに使う候補を選択</legend>
+                <legend>タイトル候補</legend>
                 {ocrCandidates.map((candidate) => (
                   <label key={candidate.id}>
                     <input
@@ -268,7 +280,7 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
                   disabled={selectedOcrCandidateIds.length === 0}
                   onClick={applySelectedTitleCandidates}
                 >
-                  選択した候補をタイトルに反映
+                  タイトルに反映
                 </button>
               </fieldset>
             ) : null}

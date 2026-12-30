@@ -1194,11 +1194,9 @@ img {
 
 .colophon-ocr {
   display: grid;
-  gap: 12px;
-  padding: 16px;
-  border: 1px solid var(--rule);
-  border-radius: 10px;
-  background: var(--paper);
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
 }
 
 .colophon-ocr h4,
@@ -1206,28 +1204,35 @@ img {
   margin: 0;
 }
 
-.photo-picker {
-  display: grid;
-  gap: 7px;
-  color: var(--muted);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-semibold);
+.photo-picker-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
-.photo-picker input {
-  width: 100%;
-  min-height: 44px;
-  padding: 8px;
-  border: 1px solid var(--rule);
-  border-radius: 8px;
-  color: var(--ink);
-  font: inherit;
+.photo-picker-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.photo-file-name {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: var(--text-sm);
 }
 
 .colophon-photo-preview {
   display: block;
   max-width: min(100%, 360px);
-  max-height: 360px;
+  max-height: 180px;
   object-fit: contain;
   border: 1px solid var(--rule);
   border-radius: 8px;
@@ -1294,10 +1299,6 @@ img {
 .secondary-button:disabled {
   cursor: not-allowed;
   opacity: 0.55;
-}
-
-.colophon-ocr > .secondary-button {
-  justify-self: start;
 }
 
 .field-error {
