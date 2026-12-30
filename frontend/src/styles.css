@@ -1282,21 +1282,7 @@ img {
   accent-color: var(--teal);
 }
 
-.secondary-button {
-  justify-self: start;
-  min-height: 40px;
-  padding: 8px 14px;
-  border: 1px solid var(--rule);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-semibold);
-  cursor: pointer;
-}
-
-.secondary-button:disabled {
+.colophon-ocr button:disabled {
   cursor: not-allowed;
   opacity: 0.55;
 }

@@ -209,7 +209,6 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
           <section className="colophon-ocr" aria-labelledby="colophon-ocr-title">
             <div>
               <h4 id="colophon-ocr-title">奥付写真</h4>
-              <p className="subtle">横書き1枚・端末内で処理</p>
             </div>
             <div className="photo-picker-row">
               <input
@@ -229,7 +228,7 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
               />
               <button
                 type="button"
-                className="secondary-button"
+                className="ghost-button"
                 onClick={() => photoInputRef.current?.click()}
                 disabled={ocrBusy}
               >
@@ -242,7 +241,7 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
             ) : null}
             <button
               type="button"
-              className="secondary-button"
+              className="primary-button"
               data-testid="colophon-ocr-button"
               onClick={() => void handleRecognize()}
               disabled={!colophonPhoto || ocrBusy}
@@ -275,7 +274,7 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
                 ))}
                 <button
                   type="button"
-                  className="secondary-button"
+                  className="ghost-button"
                   data-testid="apply-ocr-title-button"
                   disabled={selectedOcrCandidateIds.length === 0}
                   onClick={applySelectedTitleCandidates}
