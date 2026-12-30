@@ -132,12 +132,13 @@ async function runMobileChecks(page) {
   await expect(page.locator("[data-testid=colophon-ocr-error]")).toContainText("読み取れませんでした");
   await expect(page.locator(".manual-registration-form input[name=title]")).toBeEnabled();
   await page.locator("[data-testid=colophon-photo-input]").setInputFiles({
-    name: "colophon.png",
-    mimeType: "image/png",
+    name: "colophon.heic",
+    mimeType: "image/heic",
     buffer: Buffer.from("mock image"),
   });
   await page.locator("[data-testid=colophon-ocr-button]").click();
   await expect(page.getByLabel("書名: OCR候補タイトル")).toBeVisible();
+  await expect(page.locator(".photo-file-name")).toHaveText("colophon.jpg");
   await expect(page.locator(".manual-registration-form input[name=author]")).toHaveValue("OCR著者");
   await expect(page.locator(".manual-registration-form input[name=publisher]")).toHaveValue("OCR出版社");
   await expect(page.locator(".manual-registration-form input[name=publishedDate]")).toHaveValue("2025年1月10日");

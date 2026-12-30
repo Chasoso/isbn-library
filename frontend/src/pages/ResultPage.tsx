@@ -6,7 +6,7 @@ import { ApiError, createBook, getBook, getCategories, lookupBook } from "../lib
 import { readingStatuses, type ReadingStatus } from "../readingStatus";
 import type { Book, BookLookupResult, CategoryDefinition } from "../types";
 import { CoverArt } from "../view-helpers";
-import { recognizeColophon, type ColophonOcrCandidate } from "../lib/colophonOcr";
+import { prepareColophonImage, recognizeColophon, type ColophonOcrCandidate } from "../lib/colophonOcr";
 
 const defaultBookFormat: BookFormat = bookFormats[bookFormats.length - 1];
 const defaultReadingStatus: ReadingStatus = readingStatuses[0];
@@ -157,10 +157,13 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
     setOcrError(null);
 
     try {
-      const result = await recognizeColophon(colophonPhoto, (status, progress) => {
+      const reportProgress = (status: string, progress: number): void => {
         setOcrStatus(status);
         setOcrProgress(Math.max(0, Math.min(100, Math.round(progress * 100))));
-      });
+      };
+      const preparedPhoto = await prepareColophonImage(colophonPhoto, reportProgress);
+      if (preparedPhoto !== colophonPhoto) setColophonPhoto(preparedPhoto);
+      const result = await recognizeColophon(preparedPhoto, reportProgress);
       if (result.candidates.length === 0) {
         setOcrError("読み取れませんでした。写真を変えるか、手入力してください。");
         return;
@@ -216,7 +219,7 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
                 data-testid="colophon-photo-input"
                 className="photo-picker-input"
                 type="file"
-                accept="image/*"
+                accept="image/*,.heic,.heif,.hif"
                 capture="environment"
                 disabled={ocrBusy}
                 tabIndex={-1}

@@ -26,6 +26,8 @@ const metadataLabels: Record<ColophonField, RegExp> = {
 };
 
 const titleLabel = /^(?:書名|書籍名|題名|タイトル)\s*[:：\s]+(.+)$/u;
+const heifFileExtension = /\.(?:heic|heif|hif)$/iu;
+const heifBrands = new Set(["heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1", "heif"]);
 
 const cleanLine = (line: string): string => line.replace(/\s+/gu, " ").trim();
 
@@ -54,6 +56,43 @@ export function parseColophonText(text: string): ColophonOcrResult {
     })),
     metadata: extractMetadata(lines),
   };
+}
+
+async function isHeifImage(file: File): Promise<boolean> {
+  const mimeType = file.type.toLowerCase();
+  if (mimeType.includes("heic") || mimeType.includes("heif") || heifFileExtension.test(file.name)) {
+    return true;
+  }
+
+  const header = new Uint8Array(await file.slice(0, 64).arrayBuffer());
+  if (new TextDecoder().decode(header.slice(4, 8)) !== "ftyp") return false;
+
+  for (let offset = 8; offset + 4 <= header.length; offset += 4) {
+    const brand = new TextDecoder().decode(header.slice(offset, offset + 4));
+    if (heifBrands.has(brand)) return true;
+  }
+
+  return false;
+}
+
+export async function prepareColophonImage(
+  image: File,
+  onProgress: (status: string, progress: number) => void,
+): Promise<File> {
+  if (!await isHeifImage(image)) return image;
+
+  onProgress("HEIC/HEIF写真を変換中", 0.05);
+  const outputName = `${image.name.replace(heifFileExtension, "") || "colophon"}.jpg`;
+  if (config.e2eDemoMode) {
+    return new File([image], outputName, { type: "image/jpeg", lastModified: image.lastModified });
+  }
+
+  const { default: convertHeif } = await import("heic2any");
+  const converted = await convertHeif({ blob: image, toType: "image/jpeg", quality: 0.92 });
+  const jpeg = Array.isArray(converted) ? converted[0] : converted;
+  if (!jpeg || jpeg.size === 0) throw new Error("HEIC/HEIF conversion returned an empty image.");
+
+  return new File([jpeg], outputName, { type: "image/jpeg", lastModified: image.lastModified });
 }
 
 export async function recognizeColophon(
