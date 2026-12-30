@@ -1192,6 +1192,114 @@ img {
   border-color: var(--danger, #b54a4a);
 }
 
+.colophon-ocr {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--paper);
+}
+
+.colophon-ocr h4,
+.colophon-ocr p {
+  margin: 0;
+}
+
+.photo-picker {
+  display: grid;
+  gap: 7px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.photo-picker input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  color: var(--ink);
+  font: inherit;
+}
+
+.colophon-photo-preview {
+  display: block;
+  max-width: min(100%, 360px);
+  max-height: 360px;
+  object-fit: contain;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
+
+.ocr-progress {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.ocr-progress progress {
+  width: 100%;
+  accent-color: var(--teal);
+}
+
+.ocr-candidates {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
+
+.ocr-candidates legend {
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.ocr-candidates label {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font-size: var(--text-sm);
+}
+
+.ocr-candidates input {
+  flex: 0 0 auto;
+  margin-top: 3px;
+  accent-color: var(--teal);
+}
+
+.secondary-button {
+  justify-self: start;
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+
+.secondary-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.colophon-ocr > .secondary-button {
+  justify-self: start;
+}
+
 .field-error {
   color: var(--danger, #b54a4a);
   font-size: var(--text-sm);

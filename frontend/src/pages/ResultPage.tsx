@@ -6,6 +6,7 @@ import { ApiError, createBook, getBook, getCategories, lookupBook } from "../lib
 import { readingStatuses, type ReadingStatus } from "../readingStatus";
 import type { Book, BookLookupResult, CategoryDefinition } from "../types";
 import { CoverArt } from "../view-helpers";
+import { recognizeColophon, type ColophonOcrCandidate } from "../lib/colophonOcr";
 
 const defaultBookFormat: BookFormat = bookFormats[bookFormats.length - 1];
 const defaultReadingStatus: ReadingStatus = readingStatuses[0];
@@ -25,7 +26,27 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
   const [manualTitle, setManualTitle] = useState("");
   const [manualAuthor, setManualAuthor] = useState("");
   const [manualPublisher, setManualPublisher] = useState("");
+  const [manualPublishedDate, setManualPublishedDate] = useState("");
   const [titleError, setTitleError] = useState<string | null>(null);
+  const [colophonPhoto, setColophonPhoto] = useState<File | null>(null);
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
+  const [ocrCandidates, setOcrCandidates] = useState<ColophonOcrCandidate[]>([]);
+  const [selectedOcrCandidateIds, setSelectedOcrCandidateIds] = useState<string[]>([]);
+  const [ocrBusy, setOcrBusy] = useState(false);
+  const [ocrProgress, setOcrProgress] = useState(0);
+  const [ocrStatus, setOcrStatus] = useState("");
+  const [ocrError, setOcrError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!colophonPhoto) {
+      setPhotoPreviewUrl(null);
+      return;
+    }
+
+    const previewUrl = URL.createObjectURL(colophonPhoto);
+    setPhotoPreviewUrl(previewUrl);
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [colophonPhoto]);
 
   useEffect(() => {
     const loadCategories = async (): Promise<void> => {
@@ -100,7 +121,7 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
         title,
         author: book?.author ?? manualAuthor.trim(),
         publisher: book?.publisher ?? manualPublisher.trim(),
-        publishedDate: book?.publishedDate ?? "",
+        publishedDate: book?.publishedDate ?? manualPublishedDate.trim(),
         coverImageUrl: book?.coverImageUrl ?? "",
         bookFormat,
         categoryId,
@@ -114,6 +135,56 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
       } else {
         setMessage("書籍の登録に失敗しました。");
       }
+    }
+  };
+
+  const handlePhotoChange = (file: File | undefined): void => {
+    setColophonPhoto(file ?? null);
+    setOcrCandidates([]);
+    setSelectedOcrCandidateIds([]);
+    setOcrError(null);
+    setOcrProgress(0);
+    setOcrStatus("");
+  };
+
+  const handleRecognize = async (): Promise<void> => {
+    if (!colophonPhoto || ocrBusy) return;
+
+    setOcrBusy(true);
+    setOcrCandidates([]);
+    setSelectedOcrCandidateIds([]);
+    setOcrError(null);
+
+    try {
+      const result = await recognizeColophon(colophonPhoto, (status, progress) => {
+        setOcrStatus(status);
+        setOcrProgress(Math.max(0, Math.min(100, Math.round(progress * 100))));
+      });
+      if (result.candidates.length === 0) {
+        setOcrError("文字を読み取れませんでした。撮影し直すか、下の欄に手動で入力してください。");
+        return;
+      }
+
+      setOcrCandidates(result.candidates);
+      setManualAuthor((value) => value.trim() || result.metadata.author);
+      setManualPublisher((value) => value.trim() || result.metadata.publisher);
+      setManualPublishedDate((value) => value.trim() || result.metadata.publishedDate);
+    } catch {
+      setOcrError("OCRを実行できませんでした。撮影し直すか、下の欄に手動で入力してください。");
+    } finally {
+      setOcrBusy(false);
+      setOcrStatus("");
+    }
+  };
+
+  const applySelectedTitleCandidates = (): void => {
+    const selected = ocrCandidates
+      .filter((candidate) => selectedOcrCandidateIds.includes(candidate.id))
+      .map((candidate) => candidate.titleText);
+    if (selected.length > 0) {
+      const title = selected.join(" ");
+      setManualTitle(title);
+      if (title.trim()) setTitleError(null);
     }
   };
 
@@ -138,6 +209,70 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
             <br />
             外部サービスから書誌情報を取得できませんでした。必要な情報を入力して登録できます。
           </p>
+          <section className="colophon-ocr" aria-labelledby="colophon-ocr-title">
+            <div>
+              <h4 id="colophon-ocr-title">奥付写真から候補を読み取る</h4>
+              <p className="subtle">横書きの奥付を1枚選択します。画像はこのブラウザ内で処理されます。</p>
+            </div>
+            <label className="photo-picker">
+              <span>奥付の写真</span>
+              <input
+                data-testid="colophon-photo-input"
+                type="file"
+                accept="image/*"
+                capture="environment"
+                disabled={ocrBusy}
+                onChange={(event) => handlePhotoChange(event.target.files?.[0])}
+              />
+            </label>
+            {photoPreviewUrl ? (
+              <img className="colophon-photo-preview" src={photoPreviewUrl} alt="選択した奥付の写真" />
+            ) : null}
+            <button
+              type="button"
+              className="secondary-button"
+              data-testid="colophon-ocr-button"
+              onClick={() => void handleRecognize()}
+              disabled={!colophonPhoto || ocrBusy}
+            >
+              {ocrBusy ? "読み取り中..." : "写真から文字を読み取る"}
+            </button>
+            {ocrBusy ? (
+              <div className="ocr-progress" role="status" aria-live="polite">
+                <span>{ocrStatus || "日本語OCRを準備中"}</span>
+                <progress max="100" value={ocrProgress} />
+              </div>
+            ) : null}
+            {ocrError ? <p className="field-error" role="alert" data-testid="colophon-ocr-error">{ocrError}</p> : null}
+            {ocrCandidates.length > 0 ? (
+              <fieldset className="ocr-candidates">
+                <legend>タイトルに使う候補を選択</legend>
+                {ocrCandidates.map((candidate) => (
+                  <label key={candidate.id}>
+                    <input
+                      type="checkbox"
+                      checked={selectedOcrCandidateIds.includes(candidate.id)}
+                      onChange={(event) => {
+                        setSelectedOcrCandidateIds((selected) => event.target.checked
+                          ? [...selected, candidate.id]
+                          : selected.filter((id) => id !== candidate.id));
+                      }}
+                    />
+                    <span>{candidate.text}</span>
+                  </label>
+                ))}
+                <button
+                  type="button"
+                  className="secondary-button"
+                  data-testid="apply-ocr-title-button"
+                  disabled={selectedOcrCandidateIds.length === 0}
+                  onClick={applySelectedTitleCandidates}
+                >
+                  選択した候補をタイトルに反映
+                </button>
+              </fieldset>
+            ) : null}
+          </section>
           <div className="manual-fields">
             <label>
               <span>タイトル *</span>
@@ -168,6 +303,14 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
                 name="publisher"
                 value={manualPublisher}
                 onChange={(event) => setManualPublisher(event.target.value)}
+              />
+            </label>
+            <label>
+              <span>出版日</span>
+              <input
+                name="publishedDate"
+                value={manualPublishedDate}
+                onChange={(event) => setManualPublishedDate(event.target.value)}
               />
             </label>
           </div>
