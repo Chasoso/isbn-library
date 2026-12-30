@@ -10,6 +10,10 @@ const assets = [
   ["tesseract.js", "dist", "worker.min.js"],
   ["tesseract.js-core", "tesseract-core-lstm.wasm.js"],
   ["tesseract.js-core", "tesseract-core-lstm.wasm"],
+  ["tesseract.js-core", "tesseract-core-simd-lstm.wasm.js"],
+  ["tesseract.js-core", "tesseract-core-simd-lstm.wasm"],
+  ["tesseract.js-core", "tesseract-core-relaxedsimd-lstm.wasm.js"],
+  ["tesseract.js-core", "tesseract-core-relaxedsimd-lstm.wasm"],
   ["@tesseract.js-data", "jpn", "4.0.0_best_int", "jpn.traineddata.gz"],
 ];
 

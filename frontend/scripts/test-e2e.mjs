@@ -142,17 +142,56 @@ async function runMobileChecks(page) {
   await expect(page.locator(".manual-registration-form input[name=author]")).toHaveValue("OCR著者");
   await expect(page.locator(".manual-registration-form input[name=publisher]")).toHaveValue("OCR出版社");
   await expect(page.locator(".manual-registration-form input[name=publishedDate]")).toHaveValue("2025年1月10日");
+  await expect(page.locator(".manual-registration-form input[name=title]")).toHaveValue("");
   await page.getByLabel("書名: OCR候補タイトル").check();
   await page.locator("[data-testid=apply-ocr-title-button]").click();
   await expect(page.locator(".manual-registration-form input[name=title]")).toHaveValue("OCR候補タイトル");
   await page.locator(".manual-registration-form input[name=title]").fill("Demo manual book");
-  await page.locator(".manual-registration-form input[name=author]").fill("Demo author");
-  await page.locator(".manual-registration-form input[name=publisher]").fill("Demo publisher");
-  await page.locator(".manual-registration-form input[name=publishedDate]").fill("2025-01-10");
+  await page.locator(".manual-registration-form input[name=author]").fill("User edited author");
+  await page.locator(".manual-registration-form input[name=publishedDate]").fill("2025-02-03");
+
+  await page.locator("[data-testid=colophon-photo-input]").setInputFiles({
+    name: "colophon-photo-b.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("photo B"),
+  });
+  await expect(page.locator(".manual-registration-form input[name=title]")).toHaveValue("Demo manual book");
+  await expect(page.locator(".manual-registration-form input[name=author]")).toHaveValue("User edited author");
+  await expect(page.locator(".manual-registration-form input[name=publisher]")).toHaveValue("");
+  await expect(page.locator(".manual-registration-form input[name=publishedDate]")).toHaveValue("2025-02-03");
+
+  await page.locator("[data-testid=colophon-ocr-button]").click();
+  await expect(page.locator(".manual-registration-form input[name=author]")).toHaveValue("User edited author");
+  await expect(page.locator(".manual-registration-form input[name=publisher]")).toHaveValue("OCR出版社B");
+  await expect(page.locator(".manual-registration-form input[name=publishedDate]")).toHaveValue("2025-02-03");
+
+  await page.locator("[data-testid=colophon-ocr-button]").click();
+  await expect(page.locator(".manual-registration-form input[name=publisher]")).toHaveValue("OCR出版社B2");
+  await expect(page.locator(".manual-registration-form input[name=author]")).toHaveValue("User edited author");
+  await page.locator("[data-testid=colophon-ocr-button]").click();
+  await expect(page.locator(".manual-registration-form input[name=publisher]")).toHaveValue("");
+  await expect(page.locator(".manual-registration-form input[name=author]")).toHaveValue("User edited author");
+  await expect(page.locator(".manual-registration-form input[name=publishedDate]")).toHaveValue("2025-02-03");
+
+  await page.locator(".manual-registration-form input[name=publisher]").fill("User edited publisher");
+  await page.locator("[data-testid=colophon-photo-input]").setInputFiles({
+    name: "unreadable.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("mock image"),
+  });
+  await page.locator("[data-testid=colophon-ocr-button]").click();
+  await expect(page.locator("[data-testid=colophon-ocr-error]")).toContainText("読み取れませんでした");
+  await expect(page.locator(".manual-registration-form input[name=title]")).toHaveValue("Demo manual book");
+  await expect(page.locator(".manual-registration-form input[name=author]")).toHaveValue("User edited author");
+  await expect(page.locator(".manual-registration-form input[name=publisher]")).toHaveValue("User edited publisher");
+  await expect(page.locator(".manual-registration-form input[name=publishedDate]")).toHaveValue("2025-02-03");
+
   await page.locator('[data-testid="manual-register-button"]').click();
   await expect(page).toHaveURL(/\/books\/9780000000000$/);
   await expect(page.locator(".detail-layout")).toBeVisible();
-  await expect(page.locator(".detail-meta-list")).toContainText("2025-01-10");
+  await expect(page.locator(".author-line")).toContainText("User edited author");
+  await expect(page.locator(".detail-meta-list")).toContainText("User edited publisher");
+  await expect(page.locator(".detail-meta-list")).toContainText("2025-02-03");
   await assertNoHorizontalScroll(page);
 }
 

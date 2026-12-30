@@ -17,6 +17,8 @@ export interface ColophonOcrResult {
   metadata: ColophonMetadataCandidates;
 }
 
+const demoOcrCallCounts = new Map<string, number>();
+
 type ColophonField = keyof ColophonMetadataCandidates;
 
 const metadataLabels: Record<ColophonField, RegExp> = {
@@ -102,6 +104,22 @@ export async function recognizeColophon(
   if (config.e2eDemoMode) {
     onProgress("OCR候補を準備中", 0.5);
     if (image.name === "unreadable.png") return parseColophonText("");
+    if (image.name === "colophon-photo-a.png") {
+      return parseColophonText(
+        "書名: 写真Aタイトル\n著者: 写真A著者\n発行所: 写真A出版社\n発行日: 2024年1月2日",
+      );
+    }
+    if (image.name === "colophon-photo-b.png") {
+      const callCount = demoOcrCallCounts.get(image.name) ?? 0;
+      demoOcrCallCounts.set(image.name, callCount + 1);
+      if (callCount === 0) {
+        return parseColophonText("書名: 写真Bタイトル\n著者: OCR著者B\n発行所: OCR出版社B");
+      }
+      if (callCount === 1) {
+        return parseColophonText("書名: 写真Bタイトル\n発行所: OCR出版社B2");
+      }
+      return parseColophonText("書名: 写真Bタイトルのみ");
+    }
     return parseColophonText(
       "書名: OCR候補タイトル\n著者: OCR著者\n発行所: OCR出版社\n発行日: 2025年1月10日",
     );
@@ -112,7 +130,7 @@ export async function recognizeColophon(
 
   const worker = await createWorker("jpn", OEM.LSTM_ONLY, {
     workerPath: "/ocr/worker.min.js",
-    corePath: "/ocr/tesseract-core-lstm.wasm.js",
+    corePath: "/ocr",
     langPath: "/ocr",
     gzip: true,
     logger: ({ status, progress }) => onProgress(status, progress),

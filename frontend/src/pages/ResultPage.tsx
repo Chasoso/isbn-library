@@ -11,6 +11,26 @@ import { prepareColophonImage, recognizeColophon, type ColophonOcrCandidate } fr
 const defaultBookFormat: BookFormat = bookFormats[bookFormats.length - 1];
 const defaultReadingStatus: ReadingStatus = readingStatuses[0];
 
+interface ManualMetadataValue {
+  value: string;
+  source: "manual" | "ocr";
+}
+
+const emptyManualMetadataValue = (): ManualMetadataValue => ({ value: "", source: "manual" });
+
+function applyOcrMetadataValue(current: ManualMetadataValue, candidate: string): ManualMetadataValue {
+  if (!candidate.trim()) {
+    return current.source === "ocr" ? emptyManualMetadataValue() : current;
+  }
+
+  if (current.value.trim() && current.source !== "ocr") return current;
+  return { value: candidate, source: "ocr" };
+}
+
+function clearOcrMetadataValue(current: ManualMetadataValue): ManualMetadataValue {
+  return current.source === "ocr" ? emptyManualMetadataValue() : current;
+}
+
 export function ResultPage({ accessToken }: { accessToken: string }) {
   const { isbn = "" } = useParams();
   const navigate = useNavigate();
@@ -24,9 +44,9 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
   const [categoryId, setCategoryId] = useState(defaultCategoryId);
   const [readingStatus, setReadingStatus] = useState<ReadingStatus>(defaultReadingStatus);
   const [manualTitle, setManualTitle] = useState("");
-  const [manualAuthor, setManualAuthor] = useState("");
-  const [manualPublisher, setManualPublisher] = useState("");
-  const [manualPublishedDate, setManualPublishedDate] = useState("");
+  const [manualAuthor, setManualAuthor] = useState<ManualMetadataValue>(emptyManualMetadataValue);
+  const [manualPublisher, setManualPublisher] = useState<ManualMetadataValue>(emptyManualMetadataValue);
+  const [manualPublishedDate, setManualPublishedDate] = useState<ManualMetadataValue>(emptyManualMetadataValue);
   const [titleError, setTitleError] = useState<string | null>(null);
   const [colophonPhoto, setColophonPhoto] = useState<File | null>(null);
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
@@ -120,9 +140,9 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
       await createBook(accessToken, {
         isbn,
         title,
-        author: book?.author ?? manualAuthor.trim(),
-        publisher: book?.publisher ?? manualPublisher.trim(),
-        publishedDate: book?.publishedDate ?? manualPublishedDate.trim(),
+        author: book?.author ?? manualAuthor.value.trim(),
+        publisher: book?.publisher ?? manualPublisher.value.trim(),
+        publishedDate: book?.publishedDate ?? manualPublishedDate.value.trim(),
         coverImageUrl: book?.coverImageUrl ?? "",
         bookFormat,
         categoryId,
@@ -143,6 +163,9 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
     setColophonPhoto(file ?? null);
     setOcrCandidates([]);
     setSelectedOcrCandidateIds([]);
+    setManualAuthor(clearOcrMetadataValue);
+    setManualPublisher(clearOcrMetadataValue);
+    setManualPublishedDate(clearOcrMetadataValue);
     setOcrError(null);
     setOcrProgress(0);
     setOcrStatus("");
@@ -164,15 +187,15 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
       const preparedPhoto = await prepareColophonImage(colophonPhoto, reportProgress);
       if (preparedPhoto !== colophonPhoto) setColophonPhoto(preparedPhoto);
       const result = await recognizeColophon(preparedPhoto, reportProgress);
+      setManualAuthor((current) => applyOcrMetadataValue(current, result.metadata.author));
+      setManualPublisher((current) => applyOcrMetadataValue(current, result.metadata.publisher));
+      setManualPublishedDate((current) => applyOcrMetadataValue(current, result.metadata.publishedDate));
       if (result.candidates.length === 0) {
         setOcrError("読み取れませんでした。写真を変えるか、手入力してください。");
         return;
       }
 
       setOcrCandidates(result.candidates);
-      setManualAuthor((value) => value.trim() || result.metadata.author);
-      setManualPublisher((value) => value.trim() || result.metadata.publisher);
-      setManualPublishedDate((value) => value.trim() || result.metadata.publishedDate);
     } catch {
       setOcrError("読み取りに失敗しました。写真を変えるか、手入力してください。");
     } finally {
@@ -309,22 +332,26 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
             </label>
             <label>
               <span>著者</span>
-              <input name="author" value={manualAuthor} onChange={(event) => setManualAuthor(event.target.value)} />
+              <input
+                name="author"
+                value={manualAuthor.value}
+                onChange={(event) => setManualAuthor({ value: event.target.value, source: "manual" })}
+              />
             </label>
             <label>
               <span>出版社</span>
               <input
                 name="publisher"
-                value={manualPublisher}
-                onChange={(event) => setManualPublisher(event.target.value)}
+                value={manualPublisher.value}
+                onChange={(event) => setManualPublisher({ value: event.target.value, source: "manual" })}
               />
             </label>
             <label>
               <span>出版日</span>
               <input
                 name="publishedDate"
-                value={manualPublishedDate}
-                onChange={(event) => setManualPublishedDate(event.target.value)}
+                value={manualPublishedDate.value}
+                onChange={(event) => setManualPublishedDate({ value: event.target.value, source: "manual" })}
               />
             </label>
           </div>
