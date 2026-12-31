@@ -41,6 +41,20 @@ export interface CreateBookPayload extends BookLookupResult {
   readingStatus: ReadingStatus;
 }
 
+export interface ColophonAiDateCandidate {
+  date: string;
+  edition: "first" | "reprint" | "unknown";
+}
+
+export interface ColophonAiResult {
+  titleCandidates: string[];
+  authorCandidates: string[];
+  publisherCandidates: string[];
+  isbnCandidates: string[];
+  publishedDateCandidates: ColophonAiDateCandidate[];
+  publishedDate: string;
+}
+
 export interface CreateCategoryPayload {
   name: string;
   nameEn?: string;

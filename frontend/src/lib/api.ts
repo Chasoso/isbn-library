@@ -3,6 +3,7 @@ import type {
   Book,
   BookLookupResult,
   CategoryDefinition,
+  ColophonAiResult,
   CreateBookPayload,
   CreateCategoryPayload,
   UpdateCategoryPayload,
@@ -135,6 +136,71 @@ export const lookupBook = async (
   }
 
   return request<BookLookupResult>(`/lookup/${isbn}`, accessToken);
+};
+
+const MAX_COLOPHON_IMAGE_BYTES = 6 * 1024 * 1024;
+
+const fileToBase64 = async (file: File): Promise<string> => {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = "";
+  const chunkSize = 32 * 1024;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+  }
+  return btoa(binary);
+};
+
+const demoColophonAiResult = (file: File): ColophonAiResult => {
+  if (file.name === "ai-failure.png") {
+    throw new ApiError("AI recognition failed", 503);
+  }
+
+  if (file.name === "ai-ambiguous.png") {
+    return {
+      titleCandidates: ["候補タイトルA", "候補タイトルB"],
+      authorCandidates: ["著者候補A", "著者候補B"],
+      publisherCandidates: [],
+      isbnCandidates: [],
+      publishedDateCandidates: [],
+      publishedDate: "",
+    };
+  }
+
+  return {
+    titleCandidates: ["AI候補タイトルA", "AI候補タイトルB"],
+    authorCandidates: ["AI候補著者"],
+    publisherCandidates: ["AI候補出版社"],
+    isbnCandidates: ["9780000000000"],
+    publishedDateCandidates: [
+      { date: "2014年9月19日", edition: "first" },
+      { date: "2025年1月15日", edition: "reprint" },
+    ],
+    publishedDate: "2014年9月19日",
+  };
+};
+
+export const recognizeColophonWithAi = async (
+  accessToken: string,
+  image: File,
+): Promise<ColophonAiResult> => {
+  if (config.e2eDemoMode) {
+    return demoColophonAiResult(image);
+  }
+
+  if (image.size > MAX_COLOPHON_IMAGE_BYTES) {
+    throw new ApiError("Image exceeds the 6 MB limit", 413);
+  }
+  if (image.type !== "image/jpeg" && image.type !== "image/png") {
+    throw new ApiError("Use a JPEG or PNG image", 415);
+  }
+
+  return request<ColophonAiResult>("/colophon/recognize", accessToken, {
+    method: "POST",
+    body: JSON.stringify({
+      mimeType: image.type,
+      imageBase64: await fileToBase64(image),
+    }),
+  });
 };
 
 export const updateBookStatus = async (
