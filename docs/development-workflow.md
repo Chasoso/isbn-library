@@ -31,7 +31,8 @@ deployment
 ## Issue rules
 
 - Before starting an Issue, record the current branch, `HEAD`, and working-tree status. If the tree is not clean, stop without changing files or branches and report those details.
-- Run `git fetch origin`. Create local `develop` tracking `origin/develop` if it does not exist; otherwise update it with fast-forward only. If it cannot fast-forward, stop without changing local branches or files and report the current branch, `HEAD`, and working-tree status.
+- Run `git fetch origin`. If it fails, do not use a possibly stale `origin/develop` or continue. Do not switch, create, or update local branches or change files; report the current branch, `HEAD`, and working-tree status, then stop.
+- After a successful fetch, create local `develop` tracking `origin/develop` if it does not exist; otherwise update it with fast-forward only. If it cannot fast-forward, stop without changing local branches or files and report the current branch, `HEAD`, and working-tree status.
 - Create the Issue branch from the updated `develop`.
 - Read the full issue body before implementation.
 - Treat the issue as the implementation spec.
