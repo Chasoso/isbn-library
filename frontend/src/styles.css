@@ -1282,6 +1282,40 @@ img {
   accent-color: var(--teal);
 }
 
+.ai-disclosure {
+  max-width: 760px;
+  line-height: 1.55;
+}
+
+.ai-candidates {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ai-field-candidate {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+
+.ai-field-candidate label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.ai-field-candidate select {
+  min-width: 0;
+}
+
+.ai-isbn-candidates {
+  overflow-wrap: anywhere;
+}
+
 .colophon-ocr button:disabled {
   cursor: not-allowed;
   opacity: 0.55;
@@ -1301,6 +1335,10 @@ img {
 @media (max-width: 640px) {
   .manual-registration-form {
     width: 100%;
+  }
+
+  .ai-field-candidate {
+    grid-template-columns: 1fr;
   }
 
   .manual-registration-form > .primary-button {

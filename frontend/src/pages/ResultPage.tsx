@@ -2,9 +2,16 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { defaultCategoryId, bookFormats, type BookFormat } from "../catalog";
 import { AppLayout } from "../app-shell";
-import { ApiError, createBook, getBook, getCategories, lookupBook } from "../lib/api";
+import {
+  ApiError,
+  createBook,
+  getBook,
+  getCategories,
+  lookupBook,
+  recognizeColophonWithAi,
+} from "../lib/api";
 import { readingStatuses, type ReadingStatus } from "../readingStatus";
-import type { Book, BookLookupResult, CategoryDefinition } from "../types";
+import type { Book, BookLookupResult, CategoryDefinition, ColophonAiResult } from "../types";
 import { CoverArt } from "../view-helpers";
 import { prepareColophonImage, recognizeColophon, type ColophonOcrCandidate } from "../lib/colophonOcr";
 
@@ -13,22 +20,26 @@ const defaultReadingStatus: ReadingStatus = readingStatuses[0];
 
 interface ManualMetadataValue {
   value: string;
-  source: "manual" | "ocr";
+  source: "manual" | "ocr" | "ai";
 }
 
 const emptyManualMetadataValue = (): ManualMetadataValue => ({ value: "", source: "manual" });
 
-function applyOcrMetadataValue(current: ManualMetadataValue, candidate: string): ManualMetadataValue {
+function applyGeneratedMetadataValue(
+  current: ManualMetadataValue,
+  candidate: string,
+  source: "ocr" | "ai",
+): ManualMetadataValue {
   if (!candidate.trim()) {
-    return current.source === "ocr" ? emptyManualMetadataValue() : current;
+    return current.source === "manual" ? current : emptyManualMetadataValue();
   }
 
-  if (current.value.trim() && current.source !== "ocr") return current;
-  return { value: candidate, source: "ocr" };
+  if (current.value.trim() && current.source === "manual") return current;
+  return { value: candidate, source };
 }
 
-function clearOcrMetadataValue(current: ManualMetadataValue): ManualMetadataValue {
-  return current.source === "ocr" ? emptyManualMetadataValue() : current;
+function clearGeneratedMetadataValue(current: ManualMetadataValue): ManualMetadataValue {
+  return current.source === "manual" ? current : emptyManualMetadataValue();
 }
 
 export function ResultPage({ accessToken }: { accessToken: string }) {
@@ -56,7 +67,15 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
   const [ocrProgress, setOcrProgress] = useState(0);
   const [ocrStatus, setOcrStatus] = useState("");
   const [ocrError, setOcrError] = useState<string | null>(null);
+  const [aiResult, setAiResult] = useState<ColophonAiResult | null>(null);
+  const [selectedAiTitle, setSelectedAiTitle] = useState("");
+  const [selectedAiAuthor, setSelectedAiAuthor] = useState("");
+  const [selectedAiPublisher, setSelectedAiPublisher] = useState("");
+  const [selectedAiPublishedDate, setSelectedAiPublishedDate] = useState("");
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
+  const photoBusy = ocrBusy || aiBusy;
 
   useEffect(() => {
     if (!colophonPhoto) {
@@ -163,21 +182,29 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
     setColophonPhoto(file ?? null);
     setOcrCandidates([]);
     setSelectedOcrCandidateIds([]);
-    setManualAuthor(clearOcrMetadataValue);
-    setManualPublisher(clearOcrMetadataValue);
-    setManualPublishedDate(clearOcrMetadataValue);
+    setManualAuthor(clearGeneratedMetadataValue);
+    setManualPublisher(clearGeneratedMetadataValue);
+    setManualPublishedDate(clearGeneratedMetadataValue);
     setOcrError(null);
     setOcrProgress(0);
     setOcrStatus("");
+    setAiResult(null);
+    setSelectedAiTitle("");
+    setSelectedAiAuthor("");
+    setSelectedAiPublisher("");
+    setSelectedAiPublishedDate("");
+    setAiError(null);
   };
 
   const handleRecognize = async (): Promise<void> => {
-    if (!colophonPhoto || ocrBusy) return;
+    if (!colophonPhoto || photoBusy) return;
 
     setOcrBusy(true);
     setOcrCandidates([]);
     setSelectedOcrCandidateIds([]);
     setOcrError(null);
+    setAiResult(null);
+    setAiError(null);
 
     try {
       const reportProgress = (status: string, progress: number): void => {
@@ -187,9 +214,9 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
       const preparedPhoto = await prepareColophonImage(colophonPhoto, reportProgress);
       if (preparedPhoto !== colophonPhoto) setColophonPhoto(preparedPhoto);
       const result = await recognizeColophon(preparedPhoto, reportProgress);
-      setManualAuthor((current) => applyOcrMetadataValue(current, result.metadata.author));
-      setManualPublisher((current) => applyOcrMetadataValue(current, result.metadata.publisher));
-      setManualPublishedDate((current) => applyOcrMetadataValue(current, result.metadata.publishedDate));
+      setManualAuthor((current) => applyGeneratedMetadataValue(current, result.metadata.author, "ocr"));
+      setManualPublisher((current) => applyGeneratedMetadataValue(current, result.metadata.publisher, "ocr"));
+      setManualPublishedDate((current) => applyGeneratedMetadataValue(current, result.metadata.publishedDate, "ocr"));
       if (result.candidates.length === 0) {
         setOcrError("読み取れませんでした。写真を変えるか、手入力してください。");
         return;
@@ -204,6 +231,52 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
     }
   };
 
+  const handleAiRecognize = async (): Promise<void> => {
+    if (!colophonPhoto || photoBusy) return;
+
+    setAiBusy(true);
+    setAiResult(null);
+    setSelectedAiTitle("");
+    setSelectedAiAuthor("");
+    setSelectedAiPublisher("");
+    setSelectedAiPublishedDate("");
+    setAiError(null);
+    setOcrCandidates([]);
+    setSelectedOcrCandidateIds([]);
+    setOcrError(null);
+
+    try {
+      const preparedPhoto = await prepareColophonImage(colophonPhoto, () => undefined);
+      if (preparedPhoto !== colophonPhoto) setColophonPhoto(preparedPhoto);
+      const result = await recognizeColophonWithAi(accessToken, preparedPhoto);
+      const singleCandidate = (candidates: string[]): string => candidates.length === 1 ? candidates[0] : "";
+
+      setManualAuthor((current) => applyGeneratedMetadataValue(current, singleCandidate(result.authorCandidates), "ai"));
+      setManualPublisher((current) => applyGeneratedMetadataValue(current, singleCandidate(result.publisherCandidates), "ai"));
+      setManualPublishedDate((current) => applyGeneratedMetadataValue(current, result.publishedDate, "ai"));
+      setAiResult(result);
+      if (
+        result.titleCandidates.length === 0 &&
+        result.authorCandidates.length === 0 &&
+        result.publisherCandidates.length === 0 &&
+        result.isbnCandidates.length === 0 &&
+        result.publishedDateCandidates.length === 0
+      ) {
+        setAiError("候補を読み取れませんでした。写真を変えるか、手入力してください。");
+      }
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 413) {
+        setAiError("写真は6 MB以下にしてください。写真を変えるか、手入力してください。");
+      } else if (error instanceof ApiError && error.status === 415) {
+        setAiError("JPEGまたはPNGの写真を選んでください。HEIC/HEIFは端末内で変換します。");
+      } else {
+        setAiError("AI読み取りに失敗しました。写真を変えるか、手入力してください。");
+      }
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
   const applySelectedTitleCandidates = (): void => {
     const selected = ocrCandidates
       .filter((candidate) => selectedOcrCandidateIds.includes(candidate.id))
@@ -213,6 +286,19 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
       setManualTitle(title);
       if (title.trim()) setTitleError(null);
     }
+  };
+
+  const applySelectedAiTitle = (): void => {
+    if (!selectedAiTitle) return;
+    setManualTitle(selectedAiTitle);
+    setTitleError(null);
+  };
+
+  const applySelectedAiMetadata = (field: "author" | "publisher" | "publishedDate", value: string): void => {
+    if (!value) return;
+    if (field === "author") setManualAuthor({ value, source: "manual" });
+    if (field === "publisher") setManualPublisher({ value, source: "manual" });
+    if (field === "publishedDate") setManualPublishedDate({ value, source: "manual" });
   };
 
   return (
@@ -244,7 +330,7 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
                 type="file"
                 accept="image/*,.heic,.heif,.hif"
                 capture="environment"
-                disabled={ocrBusy}
+                disabled={photoBusy}
                 tabIndex={-1}
                 aria-hidden="true"
                 onChange={(event) => {
@@ -256,7 +342,7 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
                 type="button"
                 className="ghost-button"
                 onClick={() => photoInputRef.current?.click()}
-                disabled={ocrBusy}
+                disabled={photoBusy}
               >
                 {colophonPhoto ? "写真を変更" : "写真を撮る・選ぶ"}
               </button>
@@ -267,10 +353,10 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
             ) : null}
             <button
               type="button"
-              className="primary-button"
+              className="ghost-button"
               data-testid="colophon-ocr-button"
               onClick={() => void handleRecognize()}
-              disabled={!colophonPhoto || ocrBusy}
+              disabled={!colophonPhoto || photoBusy}
             >
               {ocrBusy ? "読み取り中..." : "文字を読み取る"}
             </button>
@@ -281,6 +367,20 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
               </div>
             ) : null}
             {ocrError ? <p className="field-error" role="alert" data-testid="colophon-ocr-error">{ocrError}</p> : null}
+            <p className="subtle ai-disclosure">
+              AI読み取りでは写真をAWS Bedrockへ送信します。写真や候補応答はこのアプリに保存しません。AWS側の保持条件はモデルと設定によります。
+            </p>
+            <button
+              type="button"
+              className="primary-button"
+              data-testid="colophon-ai-button"
+              onClick={() => void handleAiRecognize()}
+              disabled={!colophonPhoto || photoBusy}
+            >
+              {aiBusy ? "AIで読み取り中..." : "AIで候補を読み取る"}
+            </button>
+            {aiBusy ? <p className="ocr-progress" role="status" aria-live="polite">AIで奥付を読み取っています...</p> : null}
+            {aiError ? <p className="field-error" role="alert" data-testid="colophon-ai-error">{aiError}</p> : null}
             {ocrCandidates.length > 0 ? (
               <fieldset className="ocr-candidates">
                 <legend>タイトル候補</legend>
@@ -308,6 +408,88 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
                   タイトルに反映
                 </button>
               </fieldset>
+            ) : null}
+            {aiResult ? (
+              <div className="ai-candidates" data-testid="colophon-ai-candidates">
+                {aiResult.titleCandidates.length > 0 ? (
+                  <fieldset className="ocr-candidates">
+                    <legend>AIタイトル候補</legend>
+                    {aiResult.titleCandidates.map((candidate) => (
+                      <label key={candidate}>
+                        <input
+                          type="radio"
+                          name="ai-title-candidate"
+                          value={candidate}
+                          checked={selectedAiTitle === candidate}
+                          onChange={() => setSelectedAiTitle(candidate)}
+                        />
+                        <span>{candidate}</span>
+                      </label>
+                    ))}
+                    <button
+                      type="button"
+                      className="ghost-button"
+                      data-testid="apply-ai-title-button"
+                      disabled={!selectedAiTitle}
+                      onClick={applySelectedAiTitle}
+                    >
+                      タイトルに反映
+                    </button>
+                  </fieldset>
+                ) : null}
+                {aiResult.authorCandidates.length > 1 ? (
+                  <div className="ai-field-candidate">
+                    <label>
+                      <span>著者候補</span>
+                      <select value={selectedAiAuthor} onChange={(event) => setSelectedAiAuthor(event.target.value)}>
+                        <option value="">候補を選択</option>
+                        {aiResult.authorCandidates.map((candidate) => <option key={candidate}>{candidate}</option>)}
+                      </select>
+                    </label>
+                    <button type="button" className="ghost-button" disabled={!selectedAiAuthor} onClick={() => applySelectedAiMetadata("author", selectedAiAuthor)}>
+                      著者に反映
+                    </button>
+                  </div>
+                ) : null}
+                {aiResult.publisherCandidates.length > 1 ? (
+                  <div className="ai-field-candidate">
+                    <label>
+                      <span>出版社候補</span>
+                      <select value={selectedAiPublisher} onChange={(event) => setSelectedAiPublisher(event.target.value)}>
+                        <option value="">候補を選択</option>
+                        {aiResult.publisherCandidates.map((candidate) => <option key={candidate}>{candidate}</option>)}
+                      </select>
+                    </label>
+                    <button type="button" className="ghost-button" disabled={!selectedAiPublisher} onClick={() => applySelectedAiMetadata("publisher", selectedAiPublisher)}>
+                      出版社に反映
+                    </button>
+                  </div>
+                ) : null}
+                {aiResult.publishedDateCandidates.length > 0 &&
+                (aiResult.publishedDateCandidates.length > 1 || !aiResult.publishedDate) ? (
+                  <div className="ai-field-candidate">
+                    <label>
+                      <span>出版日候補（初版を優先）</span>
+                      <select value={selectedAiPublishedDate} onChange={(event) => setSelectedAiPublishedDate(event.target.value)}>
+                        <option value="">候補を選択</option>
+                        {aiResult.publishedDateCandidates.map((candidate, index) => (
+                          <option key={`${candidate.date}-${candidate.edition}-${index}`} value={candidate.date}>
+                            {candidate.date}（{candidate.edition === "first" ? "初版" : candidate.edition === "reprint" ? "重版" : "不明"}）
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <button type="button" className="ghost-button" disabled={!selectedAiPublishedDate} onClick={() => applySelectedAiMetadata("publishedDate", selectedAiPublishedDate)}>
+                      出版日に反映
+                    </button>
+                  </div>
+                ) : null}
+                {aiResult.isbnCandidates.length > 0 ? (
+                  <p className="subtle ai-isbn-candidates">
+                    奥付のISBN候補: {aiResult.isbnCandidates.join("、")}（登録には読み取ったISBN {isbn} を使います）
+                  </p>
+                ) : null}
+              </div>
             ) : null}
           </section>
           <div className="manual-fields">
@@ -392,7 +574,7 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
             className="primary-button"
             data-testid="manual-register-button"
             onClick={() => void handleCreate()}
-            disabled={categories.length === 0}
+            disabled={categories.length === 0 || photoBusy}
           >
             この内容で登録する
           </button>

@@ -195,6 +195,62 @@ async function runMobileChecks(page) {
   await assertNoHorizontalScroll(page);
 }
 
+async function runAiColophonRegistrationChecks(page) {
+  await page.goto(`${baseUrl}/result/9780000000000`, { waitUntil: "domcontentloaded" });
+  await expect(page.getByRole("heading", { name: "書誌情報が見つかりませんでした" })).toBeVisible();
+  await expect(page.getByText(/AWS Bedrockへ送信します/)).toBeVisible();
+  await page.locator("[data-testid=colophon-photo-input]").setInputFiles({
+    name: "colophon.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("demo image"),
+  });
+
+  await page.locator("[data-testid=colophon-ai-button]").click();
+  await expect(page.locator("[data-testid=colophon-ai-candidates]")).toBeVisible();
+  await expect(page.locator(".manual-registration-form input[name=title]")).toHaveValue("");
+  await expect(page.locator(".manual-registration-form input[name=author]")).toHaveValue("AI候補著者");
+  await expect(page.locator(".manual-registration-form input[name=publishedDate]")).toHaveValue("2014年9月19日");
+  await expect(page).toHaveURL(/\/result\/9780000000000$/);
+
+  await page.getByRole("radio", { name: "AI候補タイトルA" }).check();
+  await page.locator("[data-testid=apply-ai-title-button]").click();
+  await page.locator(".manual-registration-form input[name=author]").fill("確認済み著者");
+  await page.locator("[data-testid=manual-register-button]").click();
+
+  await expect(page).toHaveURL(/\/books\/9780000000000$/);
+  await expect(page.locator(".detail-layout")).toBeVisible();
+  await expect(page.locator(".author-line")).toContainText("確認済み著者");
+  await expect(page.locator(".detail-meta-list")).toContainText("AI候補出版社");
+  await expect(page.locator(".detail-meta-list")).toContainText("2014年9月19日");
+}
+
+async function runAiFailureManualFallbackCheck(page) {
+  await page.goto(`${baseUrl}/result/9780000000000`, { waitUntil: "domcontentloaded" });
+  await page.locator("[data-testid=colophon-photo-input]").setInputFiles({
+    name: "ai-ambiguous.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("demo image"),
+  });
+  await page.locator("[data-testid=colophon-ai-button]").click();
+  await expect(page.locator(".manual-registration-form input[name=author]")).toHaveValue("");
+  await page.locator(".ai-field-candidate select").first().selectOption("著者候補B");
+  await page.getByRole("button", { name: "著者に反映" }).click();
+  await expect(page.locator(".manual-registration-form input[name=author]")).toHaveValue("著者候補B");
+
+  await page.locator("[data-testid=colophon-photo-input]").setInputFiles({
+    name: "ai-failure.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("demo image"),
+  });
+  await page.locator("[data-testid=colophon-ai-button]").click();
+  await expect(page.locator("[data-testid=colophon-ai-error]")).toBeVisible();
+  await page.locator(".manual-registration-form input[name=title]").fill("手入力のタイトル");
+  await page.locator("[data-testid=manual-register-button]").click();
+  await expect(page).toHaveURL(/\/books\/9780000000000$/);
+  await expect(page.locator(".detail-layout h2")).toContainText("手入力のタイトル");
+  await expect(page.locator(".author-line")).toContainText("著者候補B");
+}
+
 const server = spawn(process.execPath, ["scripts/dev.mjs", "--host", "127.0.0.1", "--port", "4173"], {
   cwd: process.cwd(),
   env: serverEnv,
@@ -223,6 +279,15 @@ try {
     try {
       await runDesktopChecks(await desktopContext.newPage());
       await runMobileChecks(await mobileContext.newPage());
+      const aiContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const aiFallbackContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      try {
+        await runAiColophonRegistrationChecks(await aiContext.newPage());
+        await runAiFailureManualFallbackCheck(await aiFallbackContext.newPage());
+      } finally {
+        await aiContext.close();
+        await aiFallbackContext.close();
+      }
     } finally {
       await desktopContext.close();
       await mobileContext.close();
