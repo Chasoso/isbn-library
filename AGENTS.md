@@ -23,6 +23,7 @@ Before starting work on an Issue:
 1. Record the current branch, `HEAD`, and working-tree status.
 2. If the working tree is not clean, do not change files or branches. Report the branch, `HEAD`, and status, then stop.
 3. Run `git fetch origin`.
+   If the fetch fails, do not rely on a possibly stale `origin/develop` or proceed. Do not switch, create, or update local branches or change files. Report the current branch, `HEAD`, and working-tree status, then stop.
 4. If local `develop` does not exist, create it to track `origin/develop`. If it exists, confirm it can fast-forward to `origin/develop`, then update it with a fast-forward only.
 5. If `develop` cannot fast-forward, do not alter local branches or files. Report the branch, `HEAD`, and working-tree status, then stop.
 6. Create the Issue branch from the updated `develop`.
