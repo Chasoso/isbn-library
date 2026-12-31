@@ -30,6 +30,9 @@ deployment
 
 ## Issue rules
 
+- Before starting an Issue, record the current branch, `HEAD`, and working-tree status. If the tree is not clean, stop without changing files or branches and report those details.
+- Run `git fetch origin`. Create local `develop` tracking `origin/develop` if it does not exist; otherwise update it with fast-forward only. If it cannot fast-forward, stop without changing local branches or files and report the current branch, `HEAD`, and working-tree status.
+- Create the Issue branch from the updated `develop`.
 - Read the full issue body before implementation.
 - Treat the issue as the implementation spec.
 - Respect `Scope`, `Out of scope`, `Acceptance criteria`, and `Validation`.
@@ -56,3 +59,11 @@ The default quality gates are:
 - CDK synth when the local Python environment is ready
 
 The default gate stays no-network. External API calls should be mocked.
+
+## Independent review before a PR
+
+- Have one subagent review the final diff in read-only mode. Provide the full Issue, acceptance criteria, and final diff.
+- Ask the reviewer to check scope, correctness, regressions, security, and privacy, and to report findings with file paths, line numbers, and reasons.
+- The subagent must not edit files or commit.
+- Review every finding. Fix valid in-scope problems and rerun relevant validation. Record findings and their disposition in the PR.
+- If a subagent is unavailable, perform the existing self-review and record the reason under `Notes for reviewer` in the PR.

@@ -16,6 +16,17 @@ This repository uses issue-first, Codex-friendly rules so short prompts can be e
 - Do not commit secrets, credentials, or tokens.
 - Do not weaken tests or quality gates to make CI pass.
 
+## Start an Issue
+
+Before starting work on an Issue:
+
+1. Record the current branch, `HEAD`, and working-tree status.
+2. If the working tree is not clean, do not change files or branches. Report the branch, `HEAD`, and status, then stop.
+3. Run `git fetch origin`.
+4. If local `develop` does not exist, create it to track `origin/develop`. If it exists, confirm it can fast-forward to `origin/develop`, then update it with a fast-forward only.
+5. If `develop` cannot fast-forward, do not alter local branches or files. Report the branch, `HEAD`, and working-tree status, then stop.
+6. Create the Issue branch from the updated `develop`.
+
 ## Execution modes
 
 ### Single-issue mode
@@ -135,6 +146,10 @@ Before creating a PR:
 - Check for unintended files.
 - Search for secrets, debug code, TODOs, and temporary files.
 - Re-run validation.
+
+Before creating a PR, have one subagent review the final diff in read-only mode. Provide the full Issue, its acceptance criteria, and the final diff. Ask it to check scope, correctness, regressions, security, and privacy, and to cite findings with file paths, line numbers, and reasons. The subagent must not edit files or commit. The implementing agent must review every finding, fix valid in-scope problems, and rerun relevant validation. Record findings and their disposition in the PR.
+
+If a subagent is unavailable, complete the existing self-review and record why the independent review could not be done under `Notes for reviewer` in the PR.
 
 ## PR requirements
 

@@ -29,6 +29,13 @@ Commands run:
 
 ```
 
+## Independent review
+
+- Status: completed / subagent unavailable
+- Review focus: scope, correctness, regressions, security, privacy
+- Findings and disposition:
+- If unavailable, record the reason under Notes for reviewer.
+
 ## Safety confirmation
 
 - [ ] No direct push to develop/main
