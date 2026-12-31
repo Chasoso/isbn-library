@@ -74,9 +74,10 @@ async function runDesktopChecks(page) {
   await expect(page.locator(".scan-panel")).toBeVisible();
   await expect(page.locator(".scan-message")).toBeVisible();
   await expect(page.locator(".scan-manual")).toBeVisible();
-  if (await page.locator(".scanner-shell").count()) {
-    await expect(page.locator(".scanner-shell")).toBeVisible();
-  }
+  await expect.poll(async () =>
+    await page.locator(".scanner-shell").isVisible() ||
+    await page.locator(".scan-manual-first").isVisible(),
+  ).toBe(true);
   await assertNoHorizontalScroll(page);
 }
 
