@@ -61,6 +61,10 @@ async function main() {
   );
   await runPlaywrightE2E();
   runPythonFile(path.join(infrastructureRoot, "app.py"), infrastructureRoot);
+  runPythonFile(
+    path.join(infrastructureRoot, "tests", "test_bedrock_inference_profile_arn.py"),
+    infrastructureRoot,
+  );
 
   console.log("Pre-push quality gate passed.");
 }
