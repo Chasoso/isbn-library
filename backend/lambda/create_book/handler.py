@@ -10,7 +10,7 @@ from shared.catalog import BOOK_FORMATS, DEFAULT_BOOK_FORMAT
 from shared.categories import get_category
 from shared.dynamo import get_books_table
 from shared.isbn import normalize_isbn
-from shared.logging_utils import log_request, log_response
+from shared.logging_utils import log_error, log_request, log_response
 from shared.responses import json_response
 from shared.statuses import DEFAULT_READING_STATUS, READING_STATUSES
 from shared.title_en import resolve_english_title
@@ -34,10 +34,10 @@ def build_item(user_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     return item
 
 
-def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
+def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     try:
+        log_request("create_book", event, context)
         user_id = get_user_id(event)
-        log_request("create_book", event, user_id)
         payload = json.loads(event.get("body") or "{}")
         isbn = normalize_isbn(str(payload.get("isbn", "")))
 
@@ -79,6 +79,8 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     except ClientError as error:
         if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
             return log_response("create_book", json_response(409, {"message": "Book already exists"}))
+        log_error("create_book", error, dependency="dynamodb")
         return log_response("create_book", json_response(500, {"message": f"Failed to create book: {error}"}))
     except Exception as error:
+        log_error("create_book", error)
         return log_response("create_book", json_response(500, {"message": f"Failed to create book: {error}"}))

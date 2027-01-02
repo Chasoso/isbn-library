@@ -6,7 +6,7 @@ from typing import Any
 from botocore.exceptions import ClientError
 
 from shared.dynamo import get_books_table
-from shared.logging_utils import log_request, log_response
+from shared.logging_utils import log_error, log_request, log_response
 from shared.responses import json_response
 from shared.title_en import resolve_english_title
 
@@ -110,9 +110,9 @@ def scan_books_page(
     return table.scan(**scan_kwargs)
 
 
-def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
+def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     try:
-        log_request("patch_book_titles_en", {"body": event})
+        log_request("patch_book_titles_en", event, context)
         dry_run = bool(event.get("dryRun", False))
         limit = normalize_limit(event.get("limit"))
         next_key = normalize_next_key(event.get("nextKey"))
@@ -150,10 +150,10 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
                 updated_count += 1
             except ClientError as error:
                 failed_count += 1
-                print(f"[WARNING] patch_book_titles_en update failed for {item.get('isbn', '')}: {error}")
+                log_error("patch_book_titles_en.update", error, dependency="dynamodb")
             except Exception as error:
                 failed_count += 1
-                print(f"[WARNING] patch_book_titles_en resolution failed for {item.get('isbn', '')}: {error}")
+                log_error("patch_book_titles_en.resolve", error, dependency="title_enrichment")
 
         body = {
             "scannedCount": scanned_count,
@@ -167,6 +167,7 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         }
         return log_response("patch_book_titles_en", json_response(200, body))
     except Exception as error:
+        log_error("patch_book_titles_en", error)
         return log_response(
             "patch_book_titles_en",
             json_response(500, {"message": f"Failed to patch english titles: {error}"}),

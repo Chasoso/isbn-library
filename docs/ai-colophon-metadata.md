@@ -7,7 +7,7 @@ When the barcode lookup returns a normal no-result response, the manual registra
 - The user selects **AIで候補を読み取る** to start one inference. There is no automatic retry or registration.
 - JPEG and PNG are accepted. The existing browser-side image preparation converts HEIC/HEIF to JPEG before the request. The backend validates the MIME type, image signature, Base64, and a 6 MB decoded image limit.
 - The browser sends the image in the authenticated `POST /colophon/recognize` request. The Lambda decodes it in memory and sends it directly to Bedrock. The image is not written to S3, DynamoDB, or another application store.
-- The recognition Lambda does not use the shared request/response logging helpers. Do not add image, prompt, model response, or candidate text to logs.
+- The recognition Lambda uses the shared structured logging helpers. Logs may include request IDs, operation, duration, response status, Bedrock error code, and service request ID. Never log the image, Base64, prompt, model response, or candidate text. See [Backend logging and observability](observability.md).
 - The AI response is validated before returning candidates. A malformed response or inference error leaves the manual form available. Only user-confirmed form values are sent to the existing `POST /books` endpoint. The ISBN scanned by the user remains the ISBN used for registration.
 - Candidate publication dates retain their printed precision. A unique date explicitly marked as the first edition is prefilled; reprint dates are not substituted for it. Ambiguous values remain choices or blank values.
 
