@@ -387,7 +387,6 @@ class IsbnLibraryStack(Stack):
         http_api = apigatewayv2.HttpApi(
             self,
             "BooksHttpApi",
-            create_default_stage=False,
             cors_preflight=apigatewayv2.CorsPreflightOptions(
                 allow_headers=["Authorization", "Content-Type"],
                 allow_methods=[
@@ -494,13 +493,14 @@ class IsbnLibraryStack(Stack):
             retention=logs.RetentionDays.ONE_MONTH,
             removal_policy=RemovalPolicy.DESTROY,
         )
-        apigatewayv2.CfnStage(
-            self,
-            "BooksHttpApiDefaultStage",
-            api_id=http_api.api_id,
-            stage_name="$default",
-            auto_deploy=True,
-            access_log_settings=apigatewayv2.CfnStage.AccessLogSettingsProperty(
+        default_stage = http_api.default_stage
+        if default_stage is None:
+            raise RuntimeError("BooksHttpApi default stage was not created")
+        default_stage_resource = default_stage.node.default_child
+        if not isinstance(default_stage_resource, apigatewayv2.CfnStage):
+            raise TypeError("BooksHttpApi default stage must be backed by CfnStage")
+        default_stage_resource.access_log_settings = (
+            apigatewayv2.CfnStage.AccessLogSettingsProperty(
                 destination_arn=api_access_log_group.log_group_arn,
                 format=(
                     '{"requestId":"$context.requestId",'
@@ -510,7 +510,7 @@ class IsbnLibraryStack(Stack):
                     '"integrationLatency":"$context.integrationLatency",'
                     '"responseLength":"$context.responseLength"}'
                 ),
-            ),
+            )
         )
 
         if (

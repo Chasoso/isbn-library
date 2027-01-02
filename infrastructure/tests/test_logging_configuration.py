@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from aws_cdk import App, Environment
+from aws_cdk import aws_apigatewayv2 as apigatewayv2
 from aws_cdk.assertions import Match, Template
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -46,6 +47,18 @@ class LoggingConfigurationTest(unittest.TestCase):
             env=Environment(account="111122223333", region="ap-northeast-1"),
         )
         template = Template.from_stack(stack)
+        http_api = stack.node.try_find_child("BooksHttpApi")
+        self.assertIsNotNone(http_api)
+        default_stage = http_api.default_stage
+        self.assertIsNotNone(default_stage)
+        default_stage_resource = default_stage.node.default_child
+        self.assertIsInstance(default_stage_resource, apigatewayv2.CfnStage)
+
+        stage_resources = template.find_resources("AWS::ApiGatewayV2::Stage")
+        self.assertEqual(
+            set(stage_resources),
+            {stack.get_logical_id(default_stage_resource)},
+        )
 
         template.has_resource_properties(
             "AWS::ApiGatewayV2::Stage",
