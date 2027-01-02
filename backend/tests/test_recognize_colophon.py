@@ -67,6 +67,7 @@ def test_recognize_colophon_returns_validated_candidates_and_prioritizes_first_e
     records = [json.loads(line) for line in output.strip().splitlines()]
     assert [record["event"] for record in records] == [
         "request_started",
+        "dependency_completed",
         "request_completed",
     ]
     assert records[-1]["statusCode"] == 200

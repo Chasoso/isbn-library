@@ -156,18 +156,21 @@ def fetch_google_books_payload(isbn: str) -> dict[str, Any]:
     retry_delays = [0.4, 0.8, 1.6]
 
     for attempt, delay in enumerate(retry_delays, start=1):
+        started_at = time.perf_counter()
         try:
             with urlopen(request, timeout=10) as response:
                 payload = json.loads(response.read().decode("utf-8"))
                 log_external_api(
                     "lookup_book.google_books",
                     getattr(response, "status", 200),
+                    duration_ms=round((time.perf_counter() - started_at) * 1000, 2),
                 )
                 return payload
         except HTTPError as error:
             log_external_api(
                 "lookup_book.google_books",
                 error.code,
+                duration_ms=round((time.perf_counter() - started_at) * 1000, 2),
                 error_code=f"HTTP_{error.code}",
             )
             if error.code == 429:
@@ -177,9 +180,23 @@ def fetch_google_books_payload(isbn: str) -> dict[str, Any]:
                 continue
             raise
         except URLError:
+            log_external_api(
+                "lookup_book.google_books",
+                None,
+                duration_ms=round((time.perf_counter() - started_at) * 1000, 2),
+                error_code="CONNECTION_ERROR",
+            )
             if attempt == len(retry_delays):
                 raise
             time.sleep(delay)
+        except OSError:
+            log_external_api(
+                "lookup_book.google_books",
+                None,
+                duration_ms=round((time.perf_counter() - started_at) * 1000, 2),
+                error_code="CONNECTION_ERROR",
+            )
+            raise
 
     raise RuntimeError("Failed to fetch Google Books payload")
 
@@ -209,22 +226,41 @@ def fetch_rakuten_books_payload(isbn: str) -> dict[str, Any]:
         },
     )
 
+    started_at = time.perf_counter()
     try:
         with urlopen(request, timeout=10) as response:
             payload = json.loads(response.read().decode("utf-8"))
             log_external_api(
                 "lookup_book.rakuten_books",
                 getattr(response, "status", 200),
+                duration_ms=round((time.perf_counter() - started_at) * 1000, 2),
             )
             return payload
     except HTTPError as error:
         log_external_api(
             "lookup_book.rakuten_books",
             error.code,
+            duration_ms=round((time.perf_counter() - started_at) * 1000, 2),
             error_code=f"HTTP_{error.code}",
         )
         if error.code == 404:
             return {}
+        raise
+    except URLError:
+        log_external_api(
+            "lookup_book.rakuten_books",
+            None,
+            duration_ms=round((time.perf_counter() - started_at) * 1000, 2),
+            error_code="CONNECTION_ERROR",
+        )
+        raise
+    except OSError:
+        log_external_api(
+            "lookup_book.rakuten_books",
+            None,
+            duration_ms=round((time.perf_counter() - started_at) * 1000, 2),
+            error_code="CONNECTION_ERROR",
+        )
         raise
 
 
@@ -238,6 +274,7 @@ def fetch_ndl_search_payload(isbn: str) -> bytes:
         },
     )
 
+    started_at = time.perf_counter()
     try:
         with urlopen(request, timeout=10) as response:
             payload = response.read()
@@ -246,18 +283,42 @@ def fetch_ndl_search_payload(isbn: str) -> bytes:
             log_external_api(
                 "lookup_book.ndl_search",
                 getattr(response, "status", 200),
+                duration_ms=round((time.perf_counter() - started_at) * 1000, 2),
             )
             return payload
     except HTTPError as error:
         log_external_api(
             "lookup_book.ndl_search",
             error.code,
+            duration_ms=round((time.perf_counter() - started_at) * 1000, 2),
             error_code=f"HTTP_{error.code}",
         )
         if error.code == 404:
             return b"<rss><channel /></rss>"
         raise
+    except URLError:
+        log_external_api(
+            "lookup_book.ndl_search",
+            None,
+            duration_ms=round((time.perf_counter() - started_at) * 1000, 2),
+            error_code="CONNECTION_ERROR",
+        )
+        raise
+    except OSError:
+        log_external_api(
+            "lookup_book.ndl_search",
+            None,
+            duration_ms=round((time.perf_counter() - started_at) * 1000, 2),
+            error_code="CONNECTION_ERROR",
+        )
+        raise
     except ET.ParseError as error:
+        log_external_api(
+            "lookup_book.ndl_search",
+            200,
+            duration_ms=round((time.perf_counter() - started_at) * 1000, 2),
+            error_code="INVALID_RESPONSE",
+        )
         raise ValueError("NDL Search returned malformed XML") from error
 
 
@@ -288,7 +349,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
 
         return log_response(f"lookup_book.{source}", json_response(200, book))
     except HTTPError as error:
-        log_error("lookup_book", error, dependency="books_api")
+        log_error("lookup_book", error)
         if error.code == 429:
             return log_response(
                 "lookup_book",
@@ -301,10 +362,10 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             )
         return log_response("lookup_book", json_response(502, {"message": f"Failed to lookup book: {error}"}))
     except URLError as error:
-        log_error("lookup_book", error, dependency="books_api")
+        log_error("lookup_book", error)
         return log_response("lookup_book", json_response(502, {"message": f"Failed to lookup book: {error}"}))
     except ValueError as error:
-        log_error("lookup_book", error, dependency="books_api")
+        log_error("lookup_book", error)
         return log_response("lookup_book", json_response(502, {"message": f"Failed to lookup book: {error}"}))
     except Exception as error:
         log_error("lookup_book", error)

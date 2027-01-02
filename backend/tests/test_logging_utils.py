@@ -74,7 +74,12 @@ def test_error_log_keeps_service_code_and_request_id_but_not_message(capsys) -> 
         {"requestContext": {"requestId": "api-request-123"}},
         SimpleNamespace(aws_request_id="lambda-request-456"),
     )
-    log_error("recognize_colophon", error, dependency="bedrock")
+    log_error(
+        "recognize_colophon",
+        error,
+        dependency="bedrock",
+        dependency_duration_ms=37.5,
+    )
 
     records = [json.loads(line) for line in capsys.readouterr().out.strip().splitlines()]
     error_record = records[-1]
@@ -83,15 +88,37 @@ def test_error_log_keeps_service_code_and_request_id_but_not_message(capsys) -> 
     assert error_record["errorType"] == "ClientError"
     assert error_record["errorCode"] == "AccessDeniedException"
     assert error_record["serviceRequestId"] == "bedrock-request-789"
+    assert error_record["dependencyDurationMs"] == 37.5
     assert "PRIVATE_EXCEPTION_MESSAGE_CANARY" not in json.dumps(records)
     log_response("recognize_colophon", {"statusCode": 502})
 
 
 def test_external_api_log_does_not_accept_or_emit_payloads(capsys) -> None:
-    log_external_api("lookup_book.google_books", 429, error_code="HTTP_429")
+    log_external_api(
+        "lookup_book.google_books",
+        429,
+        duration_ms=82.5,
+        error_code="HTTP_429",
+    )
 
     record = json.loads(capsys.readouterr().out)
     assert record["event"] == "dependency_failed"
     assert record["dependency"] == "google_books"
     assert record["dependencyStatusCode"] == 429
     assert record["errorCode"] == "HTTP_429"
+    assert record["dependencyDurationMs"] == 82.5
+
+
+def test_external_api_not_found_is_a_completed_call_and_keeps_duration(capsys) -> None:
+    log_external_api(
+        "lookup_book.rakuten_books",
+        404,
+        duration_ms=18.75,
+        error_code="HTTP_404",
+    )
+
+    record = json.loads(capsys.readouterr().out)
+    assert record["event"] == "dependency_completed"
+    assert record["level"] == "INFO"
+    assert record["dependencyStatusCode"] == 404
+    assert record["dependencyDurationMs"] == 18.75

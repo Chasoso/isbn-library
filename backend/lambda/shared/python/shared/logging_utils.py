@@ -106,7 +106,12 @@ def _service_error_metadata(error: Any) -> tuple[str | None, str | None]:
     return error_code, request_id
 
 
-def log_error(name: str, error: Exception, dependency: str | None = None) -> None:
+def log_error(
+    name: str,
+    error: Exception,
+    dependency: str | None = None,
+    dependency_duration_ms: float | None = None,
+) -> None:
     context = _REQUEST_CONTEXT.get()
     error_code, service_request_id = _service_error_metadata(error)
     fields = _request_fields(context)
@@ -117,6 +122,7 @@ def log_error(name: str, error: Exception, dependency: str | None = None) -> Non
         "dependency_failed" if dependency else "operation_failed",
         operation=name,
         dependency=_safe_identifier(dependency),
+        dependencyDurationMs=dependency_duration_ms,
         errorType=_safe_identifier(type(error).__name__),
         errorCode=error_code,
         serviceRequestId=service_request_id,
@@ -126,17 +132,26 @@ def log_error(name: str, error: Exception, dependency: str | None = None) -> Non
 
 def log_external_api(
     name: str,
-    status_code: int,
+    status_code: int | None,
     duration_ms: float | None = None,
     error_code: str | None = None,
+    dependency: str | None = None,
 ) -> None:
     context = _REQUEST_CONTEXT.get()
-    failed = status_code >= 500 or (status_code >= 400 and status_code != 404)
+    failed = (
+        error_code is not None
+        if status_code is None
+        else status_code >= 500 or (status_code >= 400 and status_code != 404)
+    )
     _emit(
-        "ERROR" if status_code >= 500 else "WARNING" if failed else "INFO",
+        "ERROR"
+        if status_code is not None and status_code >= 500
+        else "WARNING"
+        if failed
+        else "INFO",
         "dependency_failed" if failed else "dependency_completed",
         operation=name,
-        dependency=_safe_identifier(name.rsplit(".", 1)[-1]),
+        dependency=_safe_identifier(dependency) or _safe_identifier(name.rsplit(".", 1)[-1]),
         dependencyStatusCode=status_code,
         dependencyDurationMs=duration_ms,
         errorCode=_safe_identifier(error_code),

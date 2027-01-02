@@ -93,18 +93,21 @@ def fetch_google_books_payload(isbn: str) -> dict[str, Any]:
 
     retry_delays = [0.4, 0.8, 1.6]
     for attempt, delay in enumerate(retry_delays, start=1):
+        started_at = time.perf_counter()
         try:
             with urlopen(request, timeout=10) as response:
                 payload = json.loads(response.read().decode("utf-8"))
                 log_external_api(
                     "title_en.google_books",
                     getattr(response, "status", 200),
+                    duration_ms=round((time.perf_counter() - started_at) * 1000, 2),
                 )
                 return payload
         except HTTPError as error:
             log_external_api(
                 "title_en.google_books",
                 error.code,
+                duration_ms=round((time.perf_counter() - started_at) * 1000, 2),
                 error_code=f"HTTP_{error.code}",
             )
             if error.code == 429 and attempt < len(retry_delays):
@@ -112,9 +115,23 @@ def fetch_google_books_payload(isbn: str) -> dict[str, Any]:
                 continue
             raise
         except URLError:
+            log_external_api(
+                "title_en.google_books",
+                None,
+                duration_ms=round((time.perf_counter() - started_at) * 1000, 2),
+                error_code="CONNECTION_ERROR",
+            )
             if attempt < len(retry_delays):
                 time.sleep(delay)
                 continue
+            raise
+        except OSError:
+            log_external_api(
+                "title_en.google_books",
+                None,
+                duration_ms=round((time.perf_counter() - started_at) * 1000, 2),
+                error_code="CONNECTION_ERROR",
+            )
             raise
 
     raise RuntimeError("Failed to fetch Google Books payload")
@@ -133,10 +150,27 @@ def translate_title_to_english(title: str) -> str | None:
         return normalized if looks_like_english_title(normalized) else None
 
     translate = boto3.client("translate")
-    response = translate.translate_text(
-        Text=normalized,
-        SourceLanguageCode="ja",
-        TargetLanguageCode="en",
+    started_at = time.perf_counter()
+    try:
+        response = translate.translate_text(
+            Text=normalized,
+            SourceLanguageCode="ja",
+            TargetLanguageCode="en",
+        )
+    except Exception as error:
+        log_error(
+            "title_en.translate",
+            error,
+            dependency="translate",
+            dependency_duration_ms=round((time.perf_counter() - started_at) * 1000, 2),
+        )
+        raise
+
+    log_external_api(
+        "title_en.translate",
+        200,
+        duration_ms=round((time.perf_counter() - started_at) * 1000, 2),
+        dependency="translate",
     )
     translated = str(response.get("TranslatedText", "")).strip()
     return translated or None
@@ -159,7 +193,7 @@ def resolve_english_title(payload: dict[str, Any]) -> dict[str, str]:
                 "resolved",
             )
     except Exception as error:
-        log_error("title_en.external_metadata", error, dependency="google_books")
+        log_error("title_en.external_metadata", error)
 
     if looks_like_english_title(title):
         return build_title_en_metadata(title, "none", "resolved")
@@ -173,6 +207,6 @@ def resolve_english_title(payload: dict[str, Any]) -> dict[str, str]:
                 "resolved",
             )
     except Exception as error:
-        log_error("title_en.translation", error, dependency="translate")
+        log_error("title_en.translation", error)
 
     return build_title_en_metadata("", "none", "failed")

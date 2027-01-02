@@ -18,7 +18,10 @@ Each application event is one JSON object on one line. The shared logging helper
 - `lambdaRequestId` and `apiGatewayRequestId` when available
 - `httpMethod` and configured `routeKey` when available; concrete path and query values are omitted
 - `statusCode` and `durationMs` for completed Lambda requests
-- `dependencyStatusCode`, `errorType`, `errorCode`, and `serviceRequestId` when relevant
+- `dependencyStatusCode` and `dependencyDurationMs` for each outbound service call, separate from the full Lambda `durationMs`
+- `errorType`, `errorCode`, and `serviceRequestId` when relevant
+
+Outbound calls to Google Books, Rakuten Books, NDL Search, Google Sheets, Bedrock Converse, and AWS Translate record their own elapsed time. Retried HTTP calls produce one dependency event per attempt. A connection failure records `dependencyDurationMs` and a safe error code even when no HTTP status is available.
 
 The logger selects fields explicitly. It does not serialize request events, response objects, exception messages, or external service payloads.
 
