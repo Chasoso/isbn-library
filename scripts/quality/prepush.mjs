@@ -65,6 +65,10 @@ async function main() {
     path.join(infrastructureRoot, "tests", "test_bedrock_inference_profile_arn.py"),
     infrastructureRoot,
   );
+  runPythonFile(
+    path.join(infrastructureRoot, "tests", "test_logging_configuration.py"),
+    infrastructureRoot,
+  );
 
   console.log("Pre-push quality gate passed.");
 }

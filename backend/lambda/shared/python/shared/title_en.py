@@ -13,7 +13,7 @@ from urllib.request import Request, urlopen
 import boto3
 
 from shared.constants import GOOGLE_BOOKS_API_KEY_ENV, GOOGLE_BOOKS_API_URL
-from shared.logging_utils import log_external_api
+from shared.logging_utils import log_error, log_external_api
 
 _JAPANESE_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]")
 _ASCII_ALPHA_RE = re.compile(r"[A-Za-z]")
@@ -98,17 +98,15 @@ def fetch_google_books_payload(isbn: str) -> dict[str, Any]:
                 payload = json.loads(response.read().decode("utf-8"))
                 log_external_api(
                     "title_en.google_books",
-                    request_url,
                     getattr(response, "status", 200),
-                    payload,
                 )
                 return payload
         except HTTPError as error:
-            try:
-                error_body = error.read().decode("utf-8", errors="replace")
-            except Exception:
-                error_body = str(error)
-            log_external_api("title_en.google_books", request_url, error.code, error_body)
+            log_external_api(
+                "title_en.google_books",
+                error.code,
+                error_code=f"HTTP_{error.code}",
+            )
             if error.code == 429 and attempt < len(retry_delays):
                 time.sleep(delay)
                 continue
@@ -161,7 +159,7 @@ def resolve_english_title(payload: dict[str, Any]) -> dict[str, str]:
                 "resolved",
             )
     except Exception as error:
-        print(f"[WARNING] title_en external metadata lookup failed: {error}")
+        log_error("title_en.external_metadata", error, dependency="google_books")
 
     if looks_like_english_title(title):
         return build_title_en_metadata(title, "none", "resolved")
@@ -175,6 +173,6 @@ def resolve_english_title(payload: dict[str, Any]) -> dict[str, str]:
                 "resolved",
             )
     except Exception as error:
-        print(f"[WARNING] title_en translation failed: {error}")
+        log_error("title_en.translation", error, dependency="translate")
 
     return build_title_en_metadata("", "none", "failed")

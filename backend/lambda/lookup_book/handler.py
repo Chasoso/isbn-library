@@ -17,7 +17,7 @@ from shared.constants import (
     RAKUTEN_BOOKS_API_URL,
 )
 from shared.isbn import normalize_isbn
-from shared.logging_utils import log_external_api, log_request, log_response
+from shared.logging_utils import log_error, log_external_api, log_request, log_response
 from shared.responses import json_response
 
 
@@ -161,21 +161,14 @@ def fetch_google_books_payload(isbn: str) -> dict[str, Any]:
                 payload = json.loads(response.read().decode("utf-8"))
                 log_external_api(
                     "lookup_book.google_books",
-                    request_url,
                     getattr(response, "status", 200),
-                    payload,
                 )
                 return payload
         except HTTPError as error:
-            try:
-                error_body = error.read().decode("utf-8", errors="replace")
-            except Exception:
-                error_body = str(error)
             log_external_api(
                 "lookup_book.google_books",
-                request_url,
                 error.code,
-                error_body,
+                error_code=f"HTTP_{error.code}",
             )
             if error.code == 429:
                 if attempt == len(retry_delays):
@@ -221,21 +214,14 @@ def fetch_rakuten_books_payload(isbn: str) -> dict[str, Any]:
             payload = json.loads(response.read().decode("utf-8"))
             log_external_api(
                 "lookup_book.rakuten_books",
-                request_url,
                 getattr(response, "status", 200),
-                payload,
             )
             return payload
     except HTTPError as error:
-        try:
-            error_body = error.read().decode("utf-8", errors="replace")
-        except Exception:
-            error_body = str(error)
         log_external_api(
             "lookup_book.rakuten_books",
-            request_url,
             error.code,
-            error_body,
+            error_code=f"HTTP_{error.code}",
         )
         if error.code == 404:
             return {}
@@ -259,17 +245,15 @@ def fetch_ndl_search_payload(isbn: str) -> bytes:
             ET.fromstring(payload)
             log_external_api(
                 "lookup_book.ndl_search",
-                request_url,
                 getattr(response, "status", 200),
-                {"has_item": b"<item" in payload.lower()},
             )
             return payload
     except HTTPError as error:
-        try:
-            error_body = error.read().decode("utf-8", errors="replace")
-        except Exception:
-            error_body = str(error)
-        log_external_api("lookup_book.ndl_search", request_url, error.code, error_body)
+        log_external_api(
+            "lookup_book.ndl_search",
+            error.code,
+            error_code=f"HTTP_{error.code}",
+        )
         if error.code == 404:
             return b"<rss><channel /></rss>"
         raise
@@ -277,9 +261,9 @@ def fetch_ndl_search_payload(isbn: str) -> bytes:
         raise ValueError("NDL Search returned malformed XML") from error
 
 
-def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
+def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     try:
-        log_request("lookup_book", event)
+        log_request("lookup_book", event, context)
         raw_isbn = (event.get("pathParameters") or {}).get("isbn", "")
         isbn = normalize_isbn(raw_isbn)
 
@@ -304,6 +288,7 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
 
         return log_response(f"lookup_book.{source}", json_response(200, book))
     except HTTPError as error:
+        log_error("lookup_book", error, dependency="books_api")
         if error.code == 429:
             return log_response(
                 "lookup_book",
@@ -316,8 +301,11 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             )
         return log_response("lookup_book", json_response(502, {"message": f"Failed to lookup book: {error}"}))
     except URLError as error:
+        log_error("lookup_book", error, dependency="books_api")
         return log_response("lookup_book", json_response(502, {"message": f"Failed to lookup book: {error}"}))
     except ValueError as error:
+        log_error("lookup_book", error, dependency="books_api")
         return log_response("lookup_book", json_response(502, {"message": f"Failed to lookup book: {error}"}))
     except Exception as error:
+        log_error("lookup_book", error)
         return log_response("lookup_book", json_response(500, {"message": f"Failed to lookup book: {error}"}))

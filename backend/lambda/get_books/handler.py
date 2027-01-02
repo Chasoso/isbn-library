@@ -7,15 +7,15 @@ from shared.books import to_book_response
 from shared.catalog import DEFAULT_BOOK_FORMAT
 from shared.categories import get_categories_by_id
 from shared.dynamo import get_books_table
-from shared.logging_utils import log_request, log_response
+from shared.logging_utils import log_error, log_request, log_response
 from shared.responses import json_response
 from shared.statuses import DEFAULT_READING_STATUS
 
 
-def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
+def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     try:
+        log_request("get_books", event, context)
         user_id = get_user_id(event)
-        log_request("get_books", event, user_id)
         query_params = event.get("queryStringParameters") or {}
         query_text = (query_params.get("q") or "").strip().lower()
         book_format = (query_params.get("bookFormat") or "").strip()
@@ -74,4 +74,5 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             ),
         )
     except Exception as error:
+        log_error("get_books", error)
         return log_response("get_books", json_response(500, {"message": f"Failed to list books: {error}"}))
