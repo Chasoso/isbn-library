@@ -1,14 +1,46 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { defaultCategoryId, bookFormats, type BookFormat } from "../catalog";
 import { AppLayout } from "../app-shell";
-import { ApiError, createBook, getBook, getCategories, lookupBook } from "../lib/api";
+import {
+  ApiError,
+  createBook,
+  getBook,
+  getCategories,
+  lookupBook,
+  recognizeColophonWithAi,
+} from "../lib/api";
 import { readingStatuses, type ReadingStatus } from "../readingStatus";
-import type { Book, BookLookupResult, CategoryDefinition } from "../types";
+import type { Book, BookLookupResult, CategoryDefinition, ColophonAiResult } from "../types";
 import { CoverArt } from "../view-helpers";
+import { prepareColophonImage, recognizeColophon, type ColophonOcrCandidate } from "../lib/colophonOcr";
 
 const defaultBookFormat: BookFormat = bookFormats[bookFormats.length - 1];
 const defaultReadingStatus: ReadingStatus = readingStatuses[0];
+
+interface ManualMetadataValue {
+  value: string;
+  source: "manual" | "ocr" | "ai";
+}
+
+const emptyManualMetadataValue = (): ManualMetadataValue => ({ value: "", source: "manual" });
+
+function applyGeneratedMetadataValue(
+  current: ManualMetadataValue,
+  candidate: string,
+  source: "ocr" | "ai",
+): ManualMetadataValue {
+  if (!candidate.trim()) {
+    return current.source === "manual" ? current : emptyManualMetadataValue();
+  }
+
+  if (current.value.trim() && current.source === "manual") return current;
+  return { value: candidate, source };
+}
+
+function clearGeneratedMetadataValue(current: ManualMetadataValue): ManualMetadataValue {
+  return current.source === "manual" ? current : emptyManualMetadataValue();
+}
 
 export function ResultPage({ accessToken }: { accessToken: string }) {
   const { isbn = "" } = useParams();
@@ -23,9 +55,38 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
   const [categoryId, setCategoryId] = useState(defaultCategoryId);
   const [readingStatus, setReadingStatus] = useState<ReadingStatus>(defaultReadingStatus);
   const [manualTitle, setManualTitle] = useState("");
-  const [manualAuthor, setManualAuthor] = useState("");
-  const [manualPublisher, setManualPublisher] = useState("");
+  const [manualAuthor, setManualAuthor] = useState<ManualMetadataValue>(emptyManualMetadataValue);
+  const [manualPublisher, setManualPublisher] = useState<ManualMetadataValue>(emptyManualMetadataValue);
+  const [manualPublishedDate, setManualPublishedDate] = useState<ManualMetadataValue>(emptyManualMetadataValue);
   const [titleError, setTitleError] = useState<string | null>(null);
+  const [colophonPhoto, setColophonPhoto] = useState<File | null>(null);
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
+  const [ocrCandidates, setOcrCandidates] = useState<ColophonOcrCandidate[]>([]);
+  const [selectedOcrCandidateIds, setSelectedOcrCandidateIds] = useState<string[]>([]);
+  const [ocrBusy, setOcrBusy] = useState(false);
+  const [ocrProgress, setOcrProgress] = useState(0);
+  const [ocrStatus, setOcrStatus] = useState("");
+  const [ocrError, setOcrError] = useState<string | null>(null);
+  const [aiResult, setAiResult] = useState<ColophonAiResult | null>(null);
+  const [selectedAiTitle, setSelectedAiTitle] = useState("");
+  const [selectedAiAuthor, setSelectedAiAuthor] = useState("");
+  const [selectedAiPublisher, setSelectedAiPublisher] = useState("");
+  const [selectedAiPublishedDate, setSelectedAiPublishedDate] = useState("");
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const photoBusy = ocrBusy || aiBusy;
+
+  useEffect(() => {
+    if (!colophonPhoto) {
+      setPhotoPreviewUrl(null);
+      return;
+    }
+
+    const previewUrl = URL.createObjectURL(colophonPhoto);
+    setPhotoPreviewUrl(previewUrl);
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [colophonPhoto]);
 
   useEffect(() => {
     const loadCategories = async (): Promise<void> => {
@@ -98,9 +159,9 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
       await createBook(accessToken, {
         isbn,
         title,
-        author: book?.author ?? manualAuthor.trim(),
-        publisher: book?.publisher ?? manualPublisher.trim(),
-        publishedDate: book?.publishedDate ?? "",
+        author: book?.author ?? manualAuthor.value.trim(),
+        publisher: book?.publisher ?? manualPublisher.value.trim(),
+        publishedDate: book?.publishedDate ?? manualPublishedDate.value.trim(),
         coverImageUrl: book?.coverImageUrl ?? "",
         bookFormat,
         categoryId,
@@ -115,6 +176,129 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
         setMessage("書籍の登録に失敗しました。");
       }
     }
+  };
+
+  const handlePhotoChange = (file: File | undefined): void => {
+    setColophonPhoto(file ?? null);
+    setOcrCandidates([]);
+    setSelectedOcrCandidateIds([]);
+    setManualAuthor(clearGeneratedMetadataValue);
+    setManualPublisher(clearGeneratedMetadataValue);
+    setManualPublishedDate(clearGeneratedMetadataValue);
+    setOcrError(null);
+    setOcrProgress(0);
+    setOcrStatus("");
+    setAiResult(null);
+    setSelectedAiTitle("");
+    setSelectedAiAuthor("");
+    setSelectedAiPublisher("");
+    setSelectedAiPublishedDate("");
+    setAiError(null);
+  };
+
+  const handleRecognize = async (): Promise<void> => {
+    if (!colophonPhoto || photoBusy) return;
+
+    setOcrBusy(true);
+    setOcrCandidates([]);
+    setSelectedOcrCandidateIds([]);
+    setOcrError(null);
+    setAiResult(null);
+    setAiError(null);
+
+    try {
+      const reportProgress = (status: string, progress: number): void => {
+        setOcrStatus(status);
+        setOcrProgress(Math.max(0, Math.min(100, Math.round(progress * 100))));
+      };
+      const preparedPhoto = await prepareColophonImage(colophonPhoto, reportProgress);
+      if (preparedPhoto !== colophonPhoto) setColophonPhoto(preparedPhoto);
+      const result = await recognizeColophon(preparedPhoto, reportProgress);
+      setManualAuthor((current) => applyGeneratedMetadataValue(current, result.metadata.author, "ocr"));
+      setManualPublisher((current) => applyGeneratedMetadataValue(current, result.metadata.publisher, "ocr"));
+      setManualPublishedDate((current) => applyGeneratedMetadataValue(current, result.metadata.publishedDate, "ocr"));
+      if (result.candidates.length === 0) {
+        setOcrError("読み取れませんでした。写真を変えるか、手入力してください。");
+        return;
+      }
+
+      setOcrCandidates(result.candidates);
+    } catch {
+      setOcrError("読み取りに失敗しました。写真を変えるか、手入力してください。");
+    } finally {
+      setOcrBusy(false);
+      setOcrStatus("");
+    }
+  };
+
+  const handleAiRecognize = async (): Promise<void> => {
+    if (!colophonPhoto || photoBusy) return;
+
+    setAiBusy(true);
+    setAiResult(null);
+    setSelectedAiTitle("");
+    setSelectedAiAuthor("");
+    setSelectedAiPublisher("");
+    setSelectedAiPublishedDate("");
+    setAiError(null);
+    setOcrCandidates([]);
+    setSelectedOcrCandidateIds([]);
+    setOcrError(null);
+
+    try {
+      const preparedPhoto = await prepareColophonImage(colophonPhoto, () => undefined);
+      if (preparedPhoto !== colophonPhoto) setColophonPhoto(preparedPhoto);
+      const result = await recognizeColophonWithAi(accessToken, preparedPhoto);
+      const singleCandidate = (candidates: string[]): string => candidates.length === 1 ? candidates[0] : "";
+
+      setManualAuthor((current) => applyGeneratedMetadataValue(current, singleCandidate(result.authorCandidates), "ai"));
+      setManualPublisher((current) => applyGeneratedMetadataValue(current, singleCandidate(result.publisherCandidates), "ai"));
+      setManualPublishedDate((current) => applyGeneratedMetadataValue(current, result.publishedDate, "ai"));
+      setAiResult(result);
+      if (
+        result.titleCandidates.length === 0 &&
+        result.authorCandidates.length === 0 &&
+        result.publisherCandidates.length === 0 &&
+        result.isbnCandidates.length === 0 &&
+        result.publishedDateCandidates.length === 0
+      ) {
+        setAiError("候補を読み取れませんでした。写真を変えるか、手入力してください。");
+      }
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 413) {
+        setAiError("写真は6 MB以下にしてください。写真を変えるか、手入力してください。");
+      } else if (error instanceof ApiError && error.status === 415) {
+        setAiError("JPEGまたはPNGの写真を選んでください。HEIC/HEIFは端末内で変換します。");
+      } else {
+        setAiError("AI読み取りに失敗しました。写真を変えるか、手入力してください。");
+      }
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const applySelectedTitleCandidates = (): void => {
+    const selected = ocrCandidates
+      .filter((candidate) => selectedOcrCandidateIds.includes(candidate.id))
+      .map((candidate) => candidate.titleText);
+    if (selected.length > 0) {
+      const title = selected.join(" ");
+      setManualTitle(title);
+      if (title.trim()) setTitleError(null);
+    }
+  };
+
+  const applySelectedAiTitle = (): void => {
+    if (!selectedAiTitle) return;
+    setManualTitle(selectedAiTitle);
+    setTitleError(null);
+  };
+
+  const applySelectedAiMetadata = (field: "author" | "publisher" | "publishedDate", value: string): void => {
+    if (!value) return;
+    if (field === "author") setManualAuthor({ value, source: "manual" });
+    if (field === "publisher") setManualPublisher({ value, source: "manual" });
+    if (field === "publishedDate") setManualPublishedDate({ value, source: "manual" });
   };
 
   return (
@@ -133,11 +317,181 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
         <section className="panel manual-registration-form" aria-labelledby="manual-registration-title">
           <p className="section-label">手動登録</p>
           <h3 id="manual-registration-title">書誌情報が見つかりませんでした</h3>
-          <p className="subtle">
-            ISBN: <strong>{isbn}</strong>
-            <br />
-            外部サービスから書誌情報を取得できませんでした。必要な情報を入力して登録できます。
-          </p>
+          <p className="subtle">ISBN: <strong>{isbn}</strong></p>
+          <section className="colophon-ocr" aria-labelledby="colophon-ocr-title">
+            <div>
+              <h4 id="colophon-ocr-title">奥付写真</h4>
+            </div>
+            <div className="photo-picker-row">
+              <input
+                ref={photoInputRef}
+                data-testid="colophon-photo-input"
+                className="photo-picker-input"
+                type="file"
+                accept="image/*,.heic,.heif,.hif"
+                capture="environment"
+                disabled={photoBusy}
+                tabIndex={-1}
+                aria-hidden="true"
+                onChange={(event) => {
+                  handlePhotoChange(event.currentTarget.files?.[0]);
+                  event.currentTarget.value = "";
+                }}
+              />
+              <button
+                type="button"
+                className="ghost-button"
+                onClick={() => photoInputRef.current?.click()}
+                disabled={photoBusy}
+              >
+                {colophonPhoto ? "写真を変更" : "写真を撮る・選ぶ"}
+              </button>
+              {colophonPhoto ? <span className="photo-file-name">{colophonPhoto.name}</span> : null}
+            </div>
+            {photoPreviewUrl ? (
+              <img className="colophon-photo-preview" src={photoPreviewUrl} alt="奥付写真プレビュー" />
+            ) : null}
+            <button
+              type="button"
+              className="ghost-button"
+              data-testid="colophon-ocr-button"
+              onClick={() => void handleRecognize()}
+              disabled={!colophonPhoto || photoBusy}
+            >
+              {ocrBusy ? "読み取り中..." : "文字を読み取る"}
+            </button>
+            {ocrBusy ? (
+              <div className="ocr-progress" role="status" aria-live="polite">
+                <span>{ocrStatus || "日本語OCRを準備中"}</span>
+                <progress max="100" value={ocrProgress} />
+              </div>
+            ) : null}
+            {ocrError ? <p className="field-error" role="alert" data-testid="colophon-ocr-error">{ocrError}</p> : null}
+            <p className="subtle ai-disclosure">
+              AI読み取りでは写真をAWS Bedrockへ送信します。写真や候補応答はこのアプリに保存しません。AWS側の保持条件はモデルと設定によります。
+            </p>
+            <button
+              type="button"
+              className="primary-button"
+              data-testid="colophon-ai-button"
+              onClick={() => void handleAiRecognize()}
+              disabled={!colophonPhoto || photoBusy}
+            >
+              {aiBusy ? "AIで読み取り中..." : "AIで候補を読み取る"}
+            </button>
+            {aiBusy ? <p className="ocr-progress" role="status" aria-live="polite">AIで奥付を読み取っています...</p> : null}
+            {aiError ? <p className="field-error" role="alert" data-testid="colophon-ai-error">{aiError}</p> : null}
+            {ocrCandidates.length > 0 ? (
+              <fieldset className="ocr-candidates">
+                <legend>タイトル候補</legend>
+                {ocrCandidates.map((candidate) => (
+                  <label key={candidate.id}>
+                    <input
+                      type="checkbox"
+                      checked={selectedOcrCandidateIds.includes(candidate.id)}
+                      onChange={(event) => {
+                        setSelectedOcrCandidateIds((selected) => event.target.checked
+                          ? [...selected, candidate.id]
+                          : selected.filter((id) => id !== candidate.id));
+                      }}
+                    />
+                    <span>{candidate.text}</span>
+                  </label>
+                ))}
+                <button
+                  type="button"
+                  className="ghost-button"
+                  data-testid="apply-ocr-title-button"
+                  disabled={selectedOcrCandidateIds.length === 0}
+                  onClick={applySelectedTitleCandidates}
+                >
+                  タイトルに反映
+                </button>
+              </fieldset>
+            ) : null}
+            {aiResult ? (
+              <div className="ai-candidates" data-testid="colophon-ai-candidates">
+                {aiResult.titleCandidates.length > 0 ? (
+                  <fieldset className="ocr-candidates">
+                    <legend>AIタイトル候補</legend>
+                    {aiResult.titleCandidates.map((candidate) => (
+                      <label key={candidate}>
+                        <input
+                          type="radio"
+                          name="ai-title-candidate"
+                          value={candidate}
+                          checked={selectedAiTitle === candidate}
+                          onChange={() => setSelectedAiTitle(candidate)}
+                        />
+                        <span>{candidate}</span>
+                      </label>
+                    ))}
+                    <button
+                      type="button"
+                      className="ghost-button"
+                      data-testid="apply-ai-title-button"
+                      disabled={!selectedAiTitle}
+                      onClick={applySelectedAiTitle}
+                    >
+                      タイトルに反映
+                    </button>
+                  </fieldset>
+                ) : null}
+                {aiResult.authorCandidates.length > 1 ? (
+                  <div className="ai-field-candidate">
+                    <label>
+                      <span>著者候補</span>
+                      <select value={selectedAiAuthor} onChange={(event) => setSelectedAiAuthor(event.target.value)}>
+                        <option value="">候補を選択</option>
+                        {aiResult.authorCandidates.map((candidate) => <option key={candidate}>{candidate}</option>)}
+                      </select>
+                    </label>
+                    <button type="button" className="ghost-button" disabled={!selectedAiAuthor} onClick={() => applySelectedAiMetadata("author", selectedAiAuthor)}>
+                      著者に反映
+                    </button>
+                  </div>
+                ) : null}
+                {aiResult.publisherCandidates.length > 1 ? (
+                  <div className="ai-field-candidate">
+                    <label>
+                      <span>出版社候補</span>
+                      <select value={selectedAiPublisher} onChange={(event) => setSelectedAiPublisher(event.target.value)}>
+                        <option value="">候補を選択</option>
+                        {aiResult.publisherCandidates.map((candidate) => <option key={candidate}>{candidate}</option>)}
+                      </select>
+                    </label>
+                    <button type="button" className="ghost-button" disabled={!selectedAiPublisher} onClick={() => applySelectedAiMetadata("publisher", selectedAiPublisher)}>
+                      出版社に反映
+                    </button>
+                  </div>
+                ) : null}
+                {aiResult.publishedDateCandidates.length > 0 &&
+                (aiResult.publishedDateCandidates.length > 1 || !aiResult.publishedDate) ? (
+                  <div className="ai-field-candidate">
+                    <label>
+                      <span>出版日候補（初版を優先）</span>
+                      <select value={selectedAiPublishedDate} onChange={(event) => setSelectedAiPublishedDate(event.target.value)}>
+                        <option value="">候補を選択</option>
+                        {aiResult.publishedDateCandidates.map((candidate, index) => (
+                          <option key={`${candidate.date}-${candidate.edition}-${index}`} value={candidate.date}>
+                            {candidate.date}（{candidate.edition === "first" ? "初版" : candidate.edition === "reprint" ? "重版" : "不明"}）
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <button type="button" className="ghost-button" disabled={!selectedAiPublishedDate} onClick={() => applySelectedAiMetadata("publishedDate", selectedAiPublishedDate)}>
+                      出版日に反映
+                    </button>
+                  </div>
+                ) : null}
+                {aiResult.isbnCandidates.length > 0 ? (
+                  <p className="subtle ai-isbn-candidates">
+                    奥付のISBN候補: {aiResult.isbnCandidates.join("、")}（登録には読み取ったISBN {isbn} を使います）
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+          </section>
           <div className="manual-fields">
             <label>
               <span>タイトル *</span>
@@ -160,14 +514,26 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
             </label>
             <label>
               <span>著者</span>
-              <input name="author" value={manualAuthor} onChange={(event) => setManualAuthor(event.target.value)} />
+              <input
+                name="author"
+                value={manualAuthor.value}
+                onChange={(event) => setManualAuthor({ value: event.target.value, source: "manual" })}
+              />
             </label>
             <label>
               <span>出版社</span>
               <input
                 name="publisher"
-                value={manualPublisher}
-                onChange={(event) => setManualPublisher(event.target.value)}
+                value={manualPublisher.value}
+                onChange={(event) => setManualPublisher({ value: event.target.value, source: "manual" })}
+              />
+            </label>
+            <label>
+              <span>出版日</span>
+              <input
+                name="publishedDate"
+                value={manualPublishedDate.value}
+                onChange={(event) => setManualPublishedDate({ value: event.target.value, source: "manual" })}
               />
             </label>
           </div>
@@ -208,7 +574,7 @@ export function ResultPage({ accessToken }: { accessToken: string }) {
             className="primary-button"
             data-testid="manual-register-button"
             onClick={() => void handleCreate()}
-            disabled={categories.length === 0}
+            disabled={categories.length === 0 || photoBusy}
           >
             この内容で登録する
           </button>

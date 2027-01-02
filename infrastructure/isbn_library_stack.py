@@ -266,6 +266,33 @@ class IsbnLibraryStack(Stack):
             handler="handler.handler",
             **common_lambda_props,
         )
+        colophon_ai_model_id = os.getenv(
+            "COLOPHON_AI_MODEL_ID", "jp.amazon.nova-2-lite-v1:0"
+        )
+        recognize_colophon_lambda = lambda_.Function(
+            self,
+            "RecognizeColophonLambda",
+            code=lambda_.Code.from_asset("../backend/lambda/recognize_colophon"),
+            handler="handler.handler",
+            runtime=lambda_.Runtime.PYTHON_3_12,
+            timeout=Duration.seconds(28),
+            memory_size=512,
+            layers=[shared_layer],
+            environment={
+                **common_environment,
+                "COLOPHON_AI_MODEL_ID": colophon_ai_model_id,
+            },
+        )
+        recognize_colophon_lambda.add_to_role_policy(
+            iam.PolicyStatement(
+                actions=["bedrock:InvokeModel"],
+                resources=[
+                    f"arn:aws:bedrock:{Stack.of(self).region}:{Stack.of(self).account}:inference-profile/{colophon_ai_model_id}",
+                    "arn:aws:bedrock:ap-northeast-1::foundation-model/amazon.nova-2-lite-v1:0",
+                    "arn:aws:bedrock:ap-northeast-3::foundation-model/amazon.nova-2-lite-v1:0",
+                ],
+            )
+        )
         patch_book_titles_en_lambda = lambda_.Function(
             self,
             "PatchBookTitlesEnLambda",
@@ -419,6 +446,14 @@ class IsbnLibraryStack(Stack):
             methods=[apigatewayv2.HttpMethod.GET],
             integration=integrations.HttpLambdaIntegration(
                 "LookupBookIntegration", lookup_book_lambda
+            ),
+            authorizer=jwt_authorizer,
+        )
+        http_api.add_routes(
+            path="/colophon/recognize",
+            methods=[apigatewayv2.HttpMethod.POST],
+            integration=integrations.HttpLambdaIntegration(
+                "RecognizeColophonIntegration", recognize_colophon_lambda
             ),
             authorizer=jwt_authorizer,
         )
