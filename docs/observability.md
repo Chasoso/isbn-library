@@ -12,7 +12,7 @@
 Each application event is one JSON object on one line. The shared logging helper emits:
 
 - `timestamp`: UTC timestamp
-- `level`: `INFO` for request lifecycle and normal dependency outcomes, `WARNING` for upstream HTTP errors other than expected `404` responses and retryable Bedrock throttling/quota errors, and `ERROR` for other dependency or internal operation failures
+- `level`: `INFO` for request lifecycle and normal dependency outcomes, `WARNING` for non-5xx dependency failures and retryable Bedrock throttling/quota errors, and `ERROR` for HTTP 5xx, unexpected dependency errors, and internal operation failures
 - `event`: `request_started`, `request_completed`, `operation_failed`, `dependency_completed`, or `dependency_failed`
 - `operation`: stable Lambda operation or dependency operation name
 - `lambdaRequestId` and `apiGatewayRequestId` when available
@@ -21,7 +21,7 @@ Each application event is one JSON object on one line. The shared logging helper
 - `dependencyStatusCode` and `dependencyDurationMs` for each outbound service call, separate from the full Lambda `durationMs`
 - `errorType`, `errorCode`, and `serviceRequestId` when relevant
 
-Outbound calls to Google Books, Rakuten Books, NDL Search, Google Sheets, Bedrock Converse, and AWS Translate record their own elapsed time. Retried HTTP calls produce one dependency event per attempt. A connection failure records `dependencyDurationMs` and a safe error code even when no HTTP status is available.
+Outbound calls to Google Books, Rakuten Books, NDL Search, Google Sheets, Bedrock Converse, and AWS Translate record their own elapsed time. Retried HTTP calls produce one dependency event per attempt. A connection failure records `dependencyDurationMs` and a safe error code even when no HTTP status is available. An HTTP 404 is a dependency failure by default; a call site may explicitly mark it as a normal no-result response.
 
 The logger selects fields explicitly. It does not serialize request events, response objects, exception messages, or external service payloads.
 

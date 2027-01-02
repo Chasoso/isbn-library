@@ -165,16 +165,91 @@ def test_book_metadata_dependencies_log_connection_error_duration(
     assert "PRIVATE_CONNECTION_MESSAGE_CANARY" not in json.dumps(records)
 
 
-@pytest.mark.parametrize("mode", ["success", "http_error", "connection_error"])
+@pytest.mark.parametrize(
+    ("provider", "event"),
+    [
+        ("google_books", "dependency_failed"),
+        ("title_en_google_books", "dependency_failed"),
+        ("rakuten_books", "dependency_completed"),
+        ("ndl_search", "dependency_completed"),
+    ],
+)
+def test_book_metadata_dependencies_only_allow_expected_not_found_404(
+    provider: str, event: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    module = _provider_module(provider)
+    operation = {
+        "google_books": "lookup_book.google_books",
+        "title_en_google_books": "title_en.google_books",
+        "rakuten_books": "lookup_book.rakuten_books",
+        "ndl_search": "lookup_book.ndl_search",
+    }[provider]
+    not_found = HTTPError(
+        url="https://service.example/PRIVATE_404_URL_CANARY",
+        code=404,
+        msg="PRIVATE_404_MESSAGE_CANARY",
+        hdrs=None,
+        fp=None,
+    )
+
+    with (
+        _prepare_provider(provider),
+        patch.object(module.time, "perf_counter", side_effect=[35.0, 35.123]),
+        patch.object(module, "urlopen", side_effect=not_found),
+    ):
+        if event == "dependency_failed":
+            with pytest.raises(HTTPError):
+                _invoke_provider(provider)
+        else:
+            result = _invoke_provider(provider)
+            assert result == ({} if provider == "rakuten_books" else b"<rss><channel /></rss>")
+
+    output = capsys.readouterr().out
+    record = json.loads(output)
+    assert record["event"] == event
+    assert record["operation"] == operation
+    assert record["dependencyStatusCode"] == 404
+    assert record["errorCode"] == "HTTP_404"
+    assert record["dependencyDurationMs"] == 123.0
+    assert "PRIVATE_404_URL_CANARY" not in output
+    assert "PRIVATE_404_MESSAGE_CANARY" not in output
+
+
+def test_ndl_invalid_xml_is_a_dependency_failure_with_duration(capsys: pytest.CaptureFixture[str]) -> None:
+    with (
+        patch.object(lookup_handler.time, "perf_counter", side_effect=[36.0, 36.321]),
+        patch.object(
+            lookup_handler,
+            "urlopen",
+            return_value=FakeResponse(b"<rss><channel><item>NDL_PRIVATE_BODY_CANARY"),
+        ),
+        pytest.raises(ValueError, match="malformed XML"),
+    ):
+        lookup_handler.fetch_ndl_search_payload("9780000000000")
+
+    output = capsys.readouterr().out
+    record = json.loads(output)
+    assert record["event"] == "dependency_failed"
+    assert record["dependency"] == "ndl_search"
+    assert record["dependencyStatusCode"] == 200
+    assert record["errorCode"] == "INVALID_RESPONSE"
+    assert record["dependencyDurationMs"] == 321.0
+    assert "NDL_PRIVATE_BODY_CANARY" not in output
+    assert "9780000000000" not in output
+
+
+@pytest.mark.parametrize("mode", ["success", "http_error", "not_found", "connection_error"])
 def test_google_sheets_dependency_logs_duration_without_request_or_response_data(
     mode: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     response = Mock()
-    response.status_code = 500 if mode == "http_error" else 200
+    response.status_code = 500 if mode == "http_error" else 404 if mode == "not_found" else 200
     response.json.return_value = {"private": "SHEET_RESPONSE_CANARY"}
     response.text = "SHEET_BODY_CANARY"
     response.raise_for_status.side_effect = (
-        requests.HTTPError("SHEET_EXCEPTION_MESSAGE_CANARY") if mode == "http_error" else None
+        requests.HTTPError("SHEET_EXCEPTION_MESSAGE_CANARY")
+        if mode in {"http_error", "not_found"}
+        else None
     )
     post_effect = None
     if mode == "connection_error":
@@ -200,7 +275,7 @@ def test_google_sheets_dependency_logs_duration_without_request_or_response_data
         if mode == "connection_error":
             with pytest.raises(requests.ConnectionError):
                 invoke_google_sheets()
-        elif mode == "http_error":
+        elif mode in {"http_error", "not_found"}:
             with pytest.raises(requests.HTTPError):
                 invoke_google_sheets()
         else:
@@ -213,9 +288,10 @@ def test_google_sheets_dependency_logs_duration_without_request_or_response_data
     assert record["event"] == (
         "dependency_failed" if mode != "success" else "dependency_completed"
     )
-    if mode == "http_error":
-        assert record["dependencyStatusCode"] == 500
-        assert record["errorCode"] == "HTTP_500"
+    if mode in {"http_error", "not_found"}:
+        status_code = 404 if mode == "not_found" else 500
+        assert record["dependencyStatusCode"] == status_code
+        assert record["errorCode"] == f"HTTP_{status_code}"
     if mode == "connection_error":
         assert record["errorCode"] == "CONNECTION_ERROR"
     for sensitive in (

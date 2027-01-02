@@ -110,15 +110,48 @@ def test_external_api_log_does_not_accept_or_emit_payloads(capsys) -> None:
 
 
 def test_external_api_not_found_is_a_completed_call_and_keeps_duration(capsys) -> None:
+    log_request(
+        "lookup_book",
+        {
+            "routeKey": "GET /lookup/{isbn}",
+            "requestContext": {
+                "requestId": "api-request-404",
+                "http": {"method": "GET"},
+            },
+        },
+        SimpleNamespace(aws_request_id="lambda-request-404"),
+    )
     log_external_api(
         "lookup_book.rakuten_books",
         404,
         duration_ms=18.75,
         error_code="HTTP_404",
+        not_found_is_success=True,
     )
+    log_response("lookup_book", {"statusCode": 404})
 
-    record = json.loads(capsys.readouterr().out)
+    records = [json.loads(line) for line in capsys.readouterr().out.strip().splitlines()]
+    record = records[1]
     assert record["event"] == "dependency_completed"
     assert record["level"] == "INFO"
     assert record["dependencyStatusCode"] == 404
     assert record["dependencyDurationMs"] == 18.75
+    assert record["apiGatewayRequestId"] == "api-request-404"
+    assert record["lambdaRequestId"] == "lambda-request-404"
+
+
+def test_external_api_404_is_a_failure_without_explicit_not_found_policy(capsys) -> None:
+    log_external_api(
+        "export_books_to_sheets.google_sheets_batch_update",
+        404,
+        duration_ms=25.5,
+        error_code="HTTP_404",
+        dependency="google_sheets",
+    )
+
+    record = json.loads(capsys.readouterr().out)
+    assert record["event"] == "dependency_failed"
+    assert record["level"] == "WARNING"
+    assert record["dependency"] == "google_sheets"
+    assert record["dependencyStatusCode"] == 404
+    assert record["dependencyDurationMs"] == 25.5

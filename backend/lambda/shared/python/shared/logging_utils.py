@@ -136,13 +136,14 @@ def log_external_api(
     duration_ms: float | None = None,
     error_code: str | None = None,
     dependency: str | None = None,
+    not_found_is_success: bool = False,
 ) -> None:
     context = _REQUEST_CONTEXT.get()
-    failed = (
-        error_code is not None
-        if status_code is None
-        else status_code >= 500 or (status_code >= 400 and status_code != 404)
+    failed = error_code is not None or (
+        status_code is not None and status_code >= 400
     )
+    if status_code == 404 and not_found_is_success and error_code in (None, "HTTP_404"):
+        failed = False
     _emit(
         "ERROR"
         if status_code is not None and status_code >= 500

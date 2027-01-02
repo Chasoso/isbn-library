@@ -242,6 +242,7 @@ def fetch_rakuten_books_payload(isbn: str) -> dict[str, Any]:
             error.code,
             duration_ms=round((time.perf_counter() - started_at) * 1000, 2),
             error_code=f"HTTP_{error.code}",
+            not_found_is_success=error.code == 404,
         )
         if error.code == 404:
             return {}
@@ -292,6 +293,7 @@ def fetch_ndl_search_payload(isbn: str) -> bytes:
             error.code,
             duration_ms=round((time.perf_counter() - started_at) * 1000, 2),
             error_code=f"HTTP_{error.code}",
+            not_found_is_success=error.code == 404,
         )
         if error.code == 404:
             return b"<rss><channel /></rss>"
