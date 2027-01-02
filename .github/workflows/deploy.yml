@@ -20,7 +20,7 @@ concurrency:
 jobs:
   quality-gates:
     name: Quality Gates
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
       CI: true
@@ -94,7 +94,7 @@ jobs:
           if-no-files-found: ignore
 
   frontend-build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: quality-gates
     defaults:
       run:
@@ -125,7 +125,7 @@ jobs:
           VITE_COGNITO_SCOPE: ${{ vars.VITE_COGNITO_SCOPE }}
 
   cdk-deploy:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: frontend-build
     defaults:
       run:
@@ -186,7 +186,7 @@ jobs:
           CDK_DEFAULT_REGION: ${{ vars.AWS_REGION }}
 
   amplify-deploy:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: cdk-deploy
     if: ${{ vars.AMPLIFY_APP_ID != '' && vars.AMPLIFY_BRANCH_NAME != '' }}
     steps:
