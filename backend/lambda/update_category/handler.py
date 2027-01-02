@@ -7,14 +7,14 @@ from botocore.exceptions import ClientError
 from shared.auth import get_user_id
 from shared.categories import category_response, list_categories, normalize_category_name
 from shared.dynamo import get_categories_table
-from shared.logging_utils import log_request, log_response
+from shared.logging_utils import log_error, log_request, log_response
 from shared.responses import json_response
 
 
-def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
+def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     try:
+        log_request("update_category", event, context)
         user_id = get_user_id(event)
-        log_request("update_category", event, user_id)
         category_id = ((event.get("pathParameters") or {}).get("categoryId") or "").strip()
         payload = json.loads(event.get("body") or "{}")
 
@@ -80,6 +80,8 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     except ClientError as error:
         if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
             return log_response("update_category", json_response(404, {"message": "Category not found"}))
+        log_error("update_category", error, dependency="dynamodb")
         return log_response("update_category", json_response(500, {"message": f"Failed to update category: {error}"}))
     except Exception as error:
+        log_error("update_category", error)
         return log_response("update_category", json_response(500, {"message": f"Failed to update category: {error}"}))

@@ -20,6 +20,7 @@ from aws_cdk import (
     aws_dynamodb as dynamodb,
     aws_iam as iam,
     aws_lambda as lambda_,
+    aws_logs as logs,
     aws_scheduler as scheduler,
     aws_scheduler_targets as scheduler_targets,
 )
@@ -222,6 +223,7 @@ class IsbnLibraryStack(Stack):
             "memory_size": 256,
             "layers": [shared_layer],
             "environment": common_environment,
+            "log_retention": logs.RetentionDays.ONE_MONTH,
         }
 
         get_books_lambda = lambda_.Function(
@@ -278,6 +280,7 @@ class IsbnLibraryStack(Stack):
             timeout=Duration.seconds(28),
             memory_size=512,
             layers=[shared_layer],
+            log_retention=logs.RetentionDays.ONE_MONTH,
             environment={
                 **common_environment,
                 "COLOPHON_AI_MODEL_ID": colophon_ai_model_id,
@@ -302,6 +305,7 @@ class IsbnLibraryStack(Stack):
             memory_size=256,
             runtime=lambda_.Runtime.PYTHON_3_12,
             layers=[shared_layer],
+            log_retention=logs.RetentionDays.ONE_MONTH,
             environment=common_environment,
         )
         get_categories_lambda = lambda_.Function(
@@ -334,6 +338,7 @@ class IsbnLibraryStack(Stack):
             memory_size=512,
             runtime=lambda_.Runtime.PYTHON_3_12,
             layers=[shared_layer],
+            log_retention=logs.RetentionDays.ONE_MONTH,
             environment=common_environment,
         )
 
@@ -382,6 +387,7 @@ class IsbnLibraryStack(Stack):
         http_api = apigatewayv2.HttpApi(
             self,
             "BooksHttpApi",
+            create_default_stage=False,
             cors_preflight=apigatewayv2.CorsPreflightOptions(
                 allow_headers=["Authorization", "Content-Type"],
                 allow_methods=[
@@ -480,6 +486,31 @@ class IsbnLibraryStack(Stack):
                 "UpdateCategoryIntegration", update_category_lambda
             ),
             authorizer=jwt_authorizer,
+        )
+
+        api_access_log_group = logs.LogGroup(
+            self,
+            "BooksApiAccessLogGroup",
+            retention=logs.RetentionDays.ONE_MONTH,
+            removal_policy=RemovalPolicy.DESTROY,
+        )
+        apigatewayv2.CfnStage(
+            self,
+            "BooksHttpApiDefaultStage",
+            api_id=http_api.api_id,
+            stage_name="$default",
+            auto_deploy=True,
+            access_log_settings=apigatewayv2.CfnStage.AccessLogSettingsProperty(
+                destination_arn=api_access_log_group.log_group_arn,
+                format=(
+                    '{"requestId":"$context.requestId",'
+                    '"routeKey":"$context.routeKey",'
+                    '"status":"$context.status",'
+                    '"integrationStatus":"$context.integrationStatus",'
+                    '"integrationLatency":"$context.integrationLatency",'
+                    '"responseLength":"$context.responseLength"}'
+                ),
+            ),
         )
 
         if (

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from typing import Any
 
 import boto3
@@ -21,7 +22,7 @@ from shared.constants import (
     GOOGLE_WIF_CREDENTIAL_CONFIG_PARAMETER_NAME_ENV,
 )
 from shared.dynamo import get_books_table, get_categories_table
-from shared.logging_utils import log_external_api, log_request, log_response
+from shared.logging_utils import log_error, log_external_api, log_request, log_response
 from shared.responses import json_response
 from shared.voronoi_export import build_category_voronoi_rows
 
@@ -165,22 +166,45 @@ def post_google_api(
     access_token: str,
     payload: dict[str, Any],
 ) -> dict[str, Any]:
-    response = requests.post(
-        url,
-        headers={
-            "Authorization": f"Bearer {access_token}",
-            "Content-Type": "application/json",
-        },
-        json=payload,
-        timeout=20,
-    )
+    started_at = time.perf_counter()
+    try:
+        response = requests.post(
+            url,
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "application/json",
+            },
+            json=payload,
+            timeout=20,
+        )
+        request_duration_ms = round((time.perf_counter() - started_at) * 1000, 2)
+    except requests.RequestException as error:
+        error_code = (
+            "CONNECTION_ERROR"
+            if isinstance(error, (requests.ConnectionError, requests.Timeout))
+            else "REQUEST_ERROR"
+        )
+        log_external_api(
+            operation,
+            None,
+            duration_ms=round((time.perf_counter() - started_at) * 1000, 2),
+            error_code=error_code,
+            dependency="google_sheets",
+        )
+        raise
 
     try:
         response_payload: Any = response.json()
     except ValueError:
         response_payload = response.text
 
-    log_external_api(operation, url, response.status_code, response_payload)
+    log_external_api(
+        operation,
+        response.status_code,
+        duration_ms=request_duration_ms,
+        error_code=f"HTTP_{response.status_code}" if response.status_code >= 400 else None,
+        dependency="google_sheets",
+    )
     response.raise_for_status()
     return response_payload if isinstance(response_payload, dict) else {"raw": response_payload}
 
@@ -231,10 +255,10 @@ def update_sheets(
     )
 
 
-def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
+def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     credential_audience = ""
     try:
-        log_request("export_books_to_sheets", event)
+        log_request("export_books_to_sheets", event, context)
         spreadsheet_id = get_env(GOOGLE_SHEETS_SPREADSHEET_ID_ENV)
         parameter_name = get_env(GOOGLE_WIF_CREDENTIAL_CONFIG_PARAMETER_NAME_ENV)
         books_sheet_name = get_env(GOOGLE_SHEETS_BOOKS_SHEET_NAME_ENV, "books")
@@ -307,6 +331,7 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             ),
         )
     except Exception as error:
+        log_error("export_books_to_sheets", error)
         message = f"Failed to export books to Google Sheets: {error}"
         if "invalid_target" in str(error):
             message = (

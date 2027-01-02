@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
 
@@ -62,7 +63,17 @@ def test_recognize_colophon_returns_validated_candidates_and_prioritizes_first_e
     request = client.converse.call_args.kwargs
     assert request["modelId"] == "jp.amazon.nova-2-lite-v1:0"
     assert request["messages"][0]["content"][0]["image"]["source"]["bytes"] == PNG_BYTES
-    assert capsys.readouterr().out == ""
+    output = capsys.readouterr().out
+    records = [json.loads(line) for line in output.strip().splitlines()]
+    assert [record["event"] for record in records] == [
+        "request_started",
+        "dependency_completed",
+        "request_completed",
+    ]
+    assert records[-1]["statusCode"] == 200
+    assert "imageBase64" not in output
+    assert "titleCandidates" not in output
+    assert base64.b64encode(PNG_BYTES).decode("ascii") not in output
 
 
 def test_recognize_colophon_keeps_ambiguous_and_empty_candidates_unresolved(monkeypatch: Any) -> None:
@@ -140,7 +151,9 @@ def test_recognize_colophon_returns_manual_fallback_on_timeout(monkeypatch: Any)
     assert body == {"message": "AI recognition failed"}
 
 
-def test_recognize_colophon_returns_unavailable_for_bedrock_throttle(monkeypatch: Any) -> None:
+def test_recognize_colophon_returns_unavailable_for_bedrock_throttle(
+    monkeypatch: Any, capsys: Any
+) -> None:
     client = Mock()
     client.converse.side_effect = ClientError(
         {"Error": {"Code": "ThrottlingException", "Message": "private detail"}},
@@ -152,6 +165,12 @@ def test_recognize_colophon_returns_unavailable_for_bedrock_throttle(monkeypatch
 
     assert status_code == 503
     assert body == {"message": "AI recognition is temporarily unavailable"}
+    output = capsys.readouterr().out
+    records = [json.loads(line) for line in output.strip().splitlines()]
+    error_record = next(record for record in records if record["event"] == "dependency_failed")
+    assert error_record["level"] == "WARNING"
+    assert error_record["errorCode"] == "ThrottlingException"
+    assert "private detail" not in output
 
 
 def test_recognize_colophon_rejects_unsupported_or_mismatched_image_format() -> None:
@@ -268,18 +287,38 @@ def test_parse_request_body_decodes_api_gateway_base64_body() -> None:
     }
 
 
-def test_recognize_colophon_returns_generic_error_for_unknown_bedrock_failure(monkeypatch: Any) -> None:
+def test_recognize_colophon_logs_safe_bedrock_error_metadata(monkeypatch: Any, capsys: Any) -> None:
     client = Mock()
     client.converse.side_effect = ClientError(
-        {"Error": {"Code": "AccessDeniedException", "Message": "private detail"}},
+        {
+            "Error": {"Code": "AccessDeniedException", "Message": "private detail"},
+            "ResponseMetadata": {"RequestId": "bedrock-request-789"},
+        },
         "Converse",
     )
     monkeypatch.setattr(recognize_colophon_handler, "get_bedrock_runtime_client", lambda: client)
 
-    status_code, body = parse_response(recognize_colophon_handler.handler(event_with_image(), None))
+    event = event_with_image()
+    event["requestContext"]["requestId"] = "api-request-123"
+    status_code, body = parse_response(
+        recognize_colophon_handler.handler(
+            event,
+            SimpleNamespace(aws_request_id="lambda-request-456"),
+        )
+    )
 
     assert status_code == 502
     assert body == {"message": "AI recognition failed"}
+    output = capsys.readouterr().out
+    records = [json.loads(line) for line in output.strip().splitlines()]
+    error_record = next(record for record in records if record["event"] == "dependency_failed")
+    assert error_record["operation"] == "recognize_colophon.converse"
+    assert error_record["dependency"] == "bedrock"
+    assert error_record["errorCode"] == "AccessDeniedException"
+    assert error_record["serviceRequestId"] == "bedrock-request-789"
+    assert error_record["lambdaRequestId"] == "lambda-request-456"
+    assert error_record["apiGatewayRequestId"] == "api-request-123"
+    assert "private detail" not in output
 
 
 def test_recognize_colophon_returns_generic_error_for_unexpected_failure(monkeypatch: Any) -> None:

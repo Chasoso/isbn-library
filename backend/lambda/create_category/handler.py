@@ -12,14 +12,14 @@ from shared.categories import (
     normalize_category_name,
 )
 from shared.dynamo import get_categories_table
-from shared.logging_utils import log_request, log_response
+from shared.logging_utils import log_error, log_request, log_response
 from shared.responses import json_response
 
 
-def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
+def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     try:
+        log_request("create_category", event, context)
         user_id = get_user_id(event)
-        log_request("create_category", event, user_id)
         payload = json.loads(event.get("body") or "{}")
         name = str(payload.get("name", "")).strip()
         name_en = str(payload.get("nameEn", "")).strip()
@@ -53,6 +53,8 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     except ClientError as error:
         if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
             return log_response("create_category", json_response(409, {"message": "Category already exists"}))
+        log_error("create_category", error, dependency="dynamodb")
         return log_response("create_category", json_response(500, {"message": f"Failed to create category: {error}"}))
     except Exception as error:
+        log_error("create_category", error)
         return log_response("create_category", json_response(500, {"message": f"Failed to create category: {error}"}))

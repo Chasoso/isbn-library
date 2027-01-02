@@ -4,6 +4,7 @@ import base64
 import binascii
 import json
 import os
+import time
 from typing import Any
 
 import boto3
@@ -11,6 +12,7 @@ from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 from shared.auth import get_user_id
+from shared.logging_utils import log_error, log_external_api, log_request, log_response
 from shared.responses import json_response
 
 DEFAULT_MODEL_ID = "jp.amazon.nova-2-lite-v1:0"
@@ -42,6 +44,12 @@ def get_bedrock_runtime_client() -> Any:
             retries={"max_attempts": 1, "mode": "standard"},
         ),
     )
+
+
+def dependency_duration_ms(started_at: float | None) -> float | None:
+    if started_at is None:
+        return None
+    return round((time.perf_counter() - started_at) * 1000, 2)
 
 
 def decode_image(payload: Any) -> tuple[bytes, str]:
@@ -171,24 +179,29 @@ def _parse_request_body(event: dict[str, Any]) -> Any:
         raise ValueError("Invalid request") from error
 
 
-def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
+def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
+    log_request("recognize_colophon", event, context)
     try:
         get_user_id(event)
     except ValueError:
-        return json_response(401, {"message": "Authentication required"})
+        return log_response("recognize_colophon", json_response(401, {"message": "Authentication required"}))
 
     try:
         payload = _parse_request_body(event)
         image, image_format = decode_image(payload)
     except OverflowError:
-        return json_response(413, {"message": "Image exceeds the 6 MB limit"})
+        return log_response("recognize_colophon", json_response(413, {"message": "Image exceeds the 6 MB limit"}))
     except TypeError:
-        return json_response(415, {"message": "Use a JPEG or PNG image"})
+        return log_response("recognize_colophon", json_response(415, {"message": "Use a JPEG or PNG image"}))
     except ValueError:
-        return json_response(400, {"message": "Invalid image request"})
+        return log_response("recognize_colophon", json_response(400, {"message": "Invalid image request"}))
 
+    converse_started_at = None
+    converse_completed = False
     try:
-        response = get_bedrock_runtime_client().converse(
+        client = get_bedrock_runtime_client()
+        converse_started_at = time.perf_counter()
+        response = client.converse(
             modelId=os.getenv("COLOPHON_AI_MODEL_ID", DEFAULT_MODEL_ID),
             messages=[
                 {
@@ -201,16 +214,50 @@ def handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             ],
             inferenceConfig={"maxTokens": 1800, "temperature": 0},
         )
+        converse_duration_ms = dependency_duration_ms(converse_started_at)
+        converse_completed = True
+        response_metadata = response.get("ResponseMetadata") or {}
+        dependency_status_code = response_metadata.get("HTTPStatusCode")
+        if not isinstance(dependency_status_code, int):
+            dependency_status_code = 200
+        log_external_api(
+            "recognize_colophon.bedrock_converse",
+            dependency_status_code,
+            duration_ms=converse_duration_ms,
+            dependency="bedrock",
+        )
         result = validate_model_json(extract_response_text(response))
-        return json_response(200, result)
+        return log_response("recognize_colophon", json_response(200, result))
     except ClientError as error:
+        log_error(
+            "recognize_colophon.converse",
+            error,
+            dependency="bedrock",
+            dependency_duration_ms=dependency_duration_ms(converse_started_at),
+        )
         code = error.response.get("Error", {}).get("Code", "")
         if code in {"ThrottlingException", "TooManyRequestsException", "ServiceQuotaExceededException"}:
-            return json_response(503, {"message": "AI recognition is temporarily unavailable"})
-        return json_response(502, {"message": "AI recognition failed"})
-    except (BotoCoreError, TimeoutError, OSError):
-        return json_response(502, {"message": "AI recognition failed"})
-    except InvalidModelResponse:
-        return json_response(502, {"message": "AI response could not be validated"})
-    except Exception:
-        return json_response(502, {"message": "AI recognition failed"})
+            return log_response("recognize_colophon", json_response(503, {"message": "AI recognition is temporarily unavailable"}))
+        return log_response("recognize_colophon", json_response(502, {"message": "AI recognition failed"}))
+    except (BotoCoreError, TimeoutError, OSError) as error:
+        log_error(
+            "recognize_colophon.converse",
+            error,
+            dependency="bedrock",
+            dependency_duration_ms=dependency_duration_ms(converse_started_at),
+        )
+        return log_response("recognize_colophon", json_response(502, {"message": "AI recognition failed"}))
+    except InvalidModelResponse as error:
+        log_error("recognize_colophon.validate_model_response", error)
+        return log_response("recognize_colophon", json_response(502, {"message": "AI response could not be validated"}))
+    except Exception as error:
+        if converse_completed:
+            log_error("recognize_colophon", error)
+        else:
+            log_error(
+                "recognize_colophon.converse",
+                error,
+                dependency="bedrock",
+                dependency_duration_ms=dependency_duration_ms(converse_started_at),
+            )
+        return log_response("recognize_colophon", json_response(502, {"message": "AI recognition failed"}))
